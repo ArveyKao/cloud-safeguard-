@@ -94,10 +94,12 @@ the master key.
    effective TTL for auto/approval cases.
 
 Credential envelope env vars (exact, in this order): `ALIBABA_CLOUD_ACCESS_KEY_ID`,
-`ALIBABA_CLOUD_ACCESS_KEY_SECRET`, `ALIBABA_CLOUD_SECURITY_TOKEN`, `CSG_LEASE_ID`,
+`ALIBABA_CLOUD_ACCESS_KEY_SECRET`, `ALIBABA_CLOUD_SECURITY_TOKEN`, `ALIBABA_CLOUD_REGION_ID`
+(the account's region; left out when the account has none), `CSG_LEASE_ID`,
 `CSG_SERVER` (base URL of the control plane), `CSG_CAPABILITY` (capability id). For an AWS
-request (§17.13) the first three are instead `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-`AWS_SESSION_TOKEN`, followed by `AWS_REGION` and `AWS_DEFAULT_REGION`.
+request (§17.13) the first four are instead `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`, followed by `AWS_REGION` and `AWS_DEFAULT_REGION`. The region is the
+default the cloud's CLI and SDKs use; it does not limit the key to that region.
 
 ## 4. Admin API (`/api/v1/admin`, bearer = admin token)
 
@@ -355,8 +357,9 @@ Commands (flags in brackets; all `--json` where output exists):
   [--leases-per-minute N] [--require-reason-risk R]` — only provided flags change.
 - Agent side:
   - `csg request --capability ID [--param k=v]... [--ttl DUR] [--reason TEXT]
-    [--break-glass] [--wait DUR] [--json]` — creates lease; with `--wait` polls every 1 s
-    until terminal. Human output: lease id, status, decision summary, expiry, next step.
+    [--break-glass] [--wait DUR] [--json]` — creates lease; with `--wait` first prints to stderr the
+    request ID, the console's `/inbox` link and the time it waits until, then polls every 3 s
+    until terminal (`csg access request --wait` and `csg exec` do the same). Human output: lease id, status, decision summary, expiry, next step.
   - `csg credential --lease ID [--export|--json]` — fetches credential; `--export` prints
     `export NAME='value'` lines; default prints JSON envelope; audit records the fetch.
   - `csg exec --capability ID [--param k=v]... [--ttl DUR] [--reason TEXT] [--break-glass]
@@ -1233,7 +1236,7 @@ returns a **one-time link** instead of the secret:
 - the link is `<origin>/api/v1/credential-links/{token}`, valid for 60 seconds, usable once,
   with `POST` only (so a link preview cannot use it up);
 - using it returns shell `export` lines (`ALIBABA_CLOUD_ACCESS_KEY_ID`, `…_SECRET`,
-  `…_SECURITY_TOKEN`, or for AWS `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  `…_SECURITY_TOKEN`, `…_REGION_ID`, or for AWS `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
   `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`; then `CSG_LEASE_ID`, `CSG_SERVER`,
   `CSG_CAPABILITY`, values single-quoted)
   and an `echo` to stderr saying until when it is valid, with `Cache-Control: no-store`; the
@@ -1320,7 +1323,11 @@ one rule per cloud account, which only that person sets.
   once more with a policy that allows only four harmless IAM reads (`GetAccountSummary`,
   `ListUsers`, `ListRoles`, `ListPolicies`); if any succeeds, the role allows IAM and the test
   passes with a warning (`warning` in the result, audited). If the check cannot run, the
-  test passes with a warning that says so.
+  test passes with a warning that says so. Then it checks the role's policy is not older
+  than the templates: it assumes the role with a policy that allows only
+  `s3:ListAllMyBuckets` and calls S3 `ListBuckets` at the account's region; `AccessDenied`
+  means the role was made from an older template (a session policy cannot add what the role
+  lacks), and the test passes with a warning to replace the role's policy (issue 7).
 - First resource type: `s3` (bucket; objects are items). `resource_name` is the bucket name
   (3-63 lowercase letters, digits, dots and dashes). read = `s3:GetObject`,
   `s3:GetObjectVersion`, `s3:GetBucketLocation`, `s3:ListBucket`, `s3:ListBucketVersions`,

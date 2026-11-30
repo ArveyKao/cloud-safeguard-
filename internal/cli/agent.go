@@ -9,8 +9,9 @@ import (
 	"github.com/arveykao/cloud-safeguard/internal/model"
 )
 
-// pollInterval is how often `--wait` and `csg exec` poll a pending request.
-const pollInterval = time.Second
+// pollInterval is how often `--wait` and `csg exec` poll a pending request:
+// a person is approving it, so a few seconds is soon enough.
+const pollInterval = 3 * time.Second
 
 // runCredential implements `csg credential` (agent side).
 func (a *App) runCredential(args []string) error {

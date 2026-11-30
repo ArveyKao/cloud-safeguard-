@@ -142,7 +142,8 @@ func (a *App) printSetupCode(label string, p model.PersonWithSetupCode) {
 	fmt.Fprintf(a.Stdout, "%s: %s\n", label, p.Person.Username)
 	fmt.Fprintf(a.Stdout, "Setup code (shown once, valid until %s): %s\n",
 		p.SetupExpiresAt.Local().Format("2006-01-02 15:04"), p.SetupCode)
-	fmt.Fprintln(a.Stdout, "Open the console, choose a password and enroll an authenticator app with this code.")
+	fmt.Fprintln(a.Stdout, "In the console choose \"Set up your account\" (/setup), enter this code, choose a password")
+	fmt.Fprintln(a.Stdout, "and enroll an authenticator app. The code is not a password: it does not sign you in.")
 }
 
 // runSupervisor implements `csg supervisor recover`.

@@ -201,6 +201,7 @@ curl -s -X POST -H "$AUTH_AGENT" \
       {"name": "ALIBABA_CLOUD_ACCESS_KEY_ID", "value": "..."},
       {"name": "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "value": "..."},
       {"name": "ALIBABA_CLOUD_SECURITY_TOKEN", "value": "..."},
+      {"name": "ALIBABA_CLOUD_REGION_ID", "value": "cn-hangzhou"},
       {"name": "CSG_LEASE_ID", "value": "lea_..."},
       {"name": "CSG_SERVER", "value": "http://127.0.0.1:8787"},
       {"name": "CSG_CAPABILITY", "value": "aliyun.dns.manage"}

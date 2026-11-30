@@ -293,11 +293,16 @@ csg credential --lease ID --export.
 
 func (a *App) runAccessRequest(args []string) error {
 	fs := a.newFlagSet("access request", `Usage: csg access request --account ID --resource R --permission P --ttl DUR
-                          [--name NAME] [--reason TEXT] [--wait DUR] [--json]
+                          [--name NAME] [--reason TEXT] [--max-lifetime DUR] [--wait DUR] [--json]
 
 Asks for short-lived access. Read access is usually issued at once; write and
 full may wait for your owner to approve in the console (--wait polls). Fetch
 the credential with csg credential --lease <request id> --export.
+
+Each key lasts --ttl. Until --max-lifetime (8h unless you say) you may get new
+keys under the same request with csg access refresh; your owner approves the
+whole window. Ask only for what the task needs: for a short task, set
+--max-lifetime to the --ttl.
 `)
 	cf := a.addClientFlags(fs)
 	af := addAccessFlags(fs)
@@ -328,6 +333,9 @@ the credential with csg credential --lease <request id> --export.
 		return err
 	}
 	if waitSeconds > 0 {
+		if req.Status == model.LeasePending {
+			a.announceWait("csg access request", client, req, time.Duration(waitSeconds)*time.Second)
+		}
 		req, err = a.waitForAccess(ctx, client, req, time.Duration(waitSeconds)*time.Second)
 		if err != nil {
 			a.printAccess(req, *jsonOut)
@@ -357,6 +365,15 @@ func (a *App) runAccessStatus(args []string) error {
 		return err
 	}
 	return a.emitAccess(req, *jsonOut)
+}
+
+// announceWait tells, before polling starts, which request waits, where the
+// owner approves it and until when the CLI waits, so an agent can pass it on
+// to the person (issue 8). It goes to stderr: stdout stays the result.
+func (a *App) announceWait(who string, client *apiClient, req model.AccessRequest, wait time.Duration) {
+	fmt.Fprintf(a.Stderr, "%s: request %s (%s) waits for your owner's approval in the console:\n  %s/inbox\nWaiting until %s; check it from another shell with csg access status %s\n",
+		who, displayString(req.ID), formatAccessLabel(req.Permission, req.Resource, req.ResourceName),
+		strings.TrimRight(displayString(client.baseURL), "/"), time.Now().Add(wait).Local().Format("15:04"), displayString(req.ID))
 }
 
 // waitForAccess polls a pending request until the owner decides or timeout.
@@ -428,7 +445,7 @@ func (a *App) execWithAccess(client *apiClient, in model.AccessRequestInput, wai
 		return err
 	}
 	if req.Status == model.LeasePending {
-		fmt.Fprintf(a.Stderr, "csg exec: request %s waits for your owner's approval in the console\n", req.ID)
+		a.announceWait("csg exec", client, req, wait)
 		var err error
 		if req, err = a.waitForAccess(ctx, client, req, wait); err != nil {
 			// The command will not run: do not leave the request behind.

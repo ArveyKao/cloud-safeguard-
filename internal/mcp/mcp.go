@@ -120,7 +120,7 @@ func (s *Server) Tools() []Tool {
 				"permission":       map[string]any{"type": "string", "enum": []string{"read", "write", "full"}},
 				"ttl_seconds":      map[string]any{"type": "integer", "minimum": 1, "description": "How long one key stays valid. Ask for no more than the task needs; refresh_credential gives a new key later."},
 				"max_lifetime_seconds": map[string]any{"type": "integer", "minimum": 1,
-					"description": "Optional: how long you may keep refreshing the key with refresh_credential, from first issue. Default 8 hours."},
+					"description": "Optional: how long you may keep refreshing the key with refresh_credential, from first issue. Default 8 hours; your owner approves the whole window, so for a short task set it to ttl_seconds."},
 				"resource_name": str("Optional: one resource (instance ID, domain, bucket). Omit for all resources of that type."),
 				"reason":        str("Why you need it. Required for write and full; your owner sees it."),
 			}),

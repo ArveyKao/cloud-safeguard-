@@ -459,6 +459,13 @@ func (s *Server) credentialEnvelope(credential model.Credential, lease model.Lea
 		{Name: "ALIBABA_CLOUD_ACCESS_KEY_SECRET", Value: credential.AccessKeySecret},
 		{Name: "ALIBABA_CLOUD_SECURITY_TOKEN", Value: credential.SecurityToken},
 	}
+	// The Alibaba Cloud CLI refuses to run without a region, and its error
+	// sends the agent to `aliyun configure`, a local profile. The account's
+	// region is the default, as AWS_REGION is on AWS; it limits nothing.
+	if prov, err := s.db.GetProvider(r.Context(), lease.ProviderID); err == nil &&
+		prov.Type == model.ProviderAliyun && model.ValidRegion(model.ProviderAliyun, prov.Region) {
+		env = append(env, model.EnvVar{Name: "ALIBABA_CLOUD_REGION_ID", Value: prov.Region})
+	}
 	// An AWS credential uses the names the AWS CLI and SDKs read (§17.13).
 	// The cloud comes from the request's template, so a provider row that
 	// cannot be read never turns an AWS key into Alibaba variables.

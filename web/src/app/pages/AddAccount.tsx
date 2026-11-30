@@ -94,7 +94,10 @@ export function AddAccountPage() {
             <Field label="Account ID" value={accountId} onChange={(v) => setAccountId(v.replace(/\D/g, ''))} inputMode="numeric"
               hint={c.idHint} autoFocus />
             <Field label="Name" value={name} onChange={setName} placeholder="Production" />
-            <Field label="Region" value={region} onChange={setRegion} />
+            <Field label="Default region" value={region} onChange={setRegion}
+              hint={cloud === 'aws'
+                ? 'Where the keys are made, and the region the AWS CLI uses unless told otherwise. It does not limit keys to this region.'
+                : 'The region the Alibaba Cloud CLI uses unless told otherwise. It does not limit keys to this region.'} />
             <div className="row-actions"><Button kind="primary" disabled={!validId || !name.trim() || !region.trim()} onClick={() => setStep(2)}>Continue</Button></div>
           </>
         )}

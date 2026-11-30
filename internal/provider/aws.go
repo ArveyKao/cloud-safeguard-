@@ -48,6 +48,8 @@ var (
 	awsSTSEndpoint = func(region string) string { return "https://sts." + region + ".amazonaws.com/" }
 	// awsIAMEndpoint is the global IAM endpoint; tests replace it.
 	awsIAMEndpoint = "https://iam.amazonaws.com/"
+	// awsS3Endpoint is the regional S3 endpoint; tests replace it.
+	awsS3Endpoint = func(region string) string { return "https://s3." + region + ".amazonaws.com/" }
 	// awsHTTPClient performs the provider calls; no retries.
 	awsHTTPClient = &http.Client{Timeout: stsRequestTimeout}
 	// awsNow is the signing clock; tests replace it.
@@ -223,7 +225,73 @@ func (awsMinter) Test(ctx context.Context, req MintRequest) error {
 			return &TestWarning{Message: "the connection works, but whether the role allows IAM could not be checked: " + err.Error()}
 		}
 	}
-	return nil
+	return checkAWSRoleCurrent(ctx, broker, req.Provider)
+}
+
+// awsListProbePolicy lets the probe credential list bucket names only.
+const awsListProbePolicy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:ListAllMyBuckets","Resource":"*"}]}`
+
+// checkAWSRoleCurrent warns when the role's own policy lacks an action the
+// access templates rely on. A role made from an older template (before the
+// list statement of 2026-11-23) cannot grant it, and a session policy cannot
+// add what the role lacks: agents then fail with AccessDenied although the
+// connection works (issue 7). Listing bucket names is read-only.
+func checkAWSRoleCurrent(ctx context.Context, broker awsSigner, p model.Provider) error {
+	const unchecked = "the connection works, but whether the role's policy is up to date could not be checked: "
+	probe, err := assumeAWSRole(ctx, broker, p, "csg-policy-check", AWSMinDuration, awsListProbePolicy)
+	if err != nil {
+		return &TestWarning{Message: unchecked + err.Error()}
+	}
+	signer := awsSigner{accessKeyID: probe.AccessKeyID, secretAccessKey: probe.SecretAccessKey, sessionToken: probe.SessionToken}
+	err = getS3(ctx, signer, awsS3Endpoint(region(p)), region(p))
+	switch {
+	case err == nil:
+		return nil
+	case strings.HasPrefix(err.Error(), "AccessDenied"):
+		return &TestWarning{Message: "the connection works, but the role " + p.RoleARN +
+			" is missing s3:ListAllMyBuckets, so agents cannot list buckets: its policy is older than Cloud Safeguard's. " +
+			"Replace the role's permissions policy with the current one (Add account, step 2)"}
+	default:
+		return &TestWarning{Message: unchecked + err.Error()}
+	}
+}
+
+// getS3 performs one signed GET of an S3 endpoint (ListBuckets at the root)
+// and discards a 200 answer. Errors carry only the S3 error code and
+// message or a transport reason.
+func getS3(ctx context.Context, signer awsSigner, endpoint, signingRegion string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("RequestFailed: bad endpoint")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("RequestFailed: cannot build the request")
+	}
+	// S3 wants the payload hash as a signed header.
+	req.Header.Set("X-Amz-Content-Sha256", sha256Hex(""))
+	signAWS(req, u.Host, "", signer, signingRegion, "s3", awsNow())
+	resp, err := awsHTTPClient.Do(req)
+	if err != nil {
+		return sanitizeSTSRequestError(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, stsMaxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("RequestFailed: cannot read the response")
+	}
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	// S3 errors are a bare <Error> element.
+	var e struct {
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+	}
+	if xml.Unmarshal(raw, &e) == nil && e.Code != "" {
+		return fmt.Errorf("%s: %s", e.Code, e.Message)
+	}
+	return fmt.Errorf("RequestFailed: S3 returned HTTP %d", resp.StatusCode)
 }
 
 // callAWS performs one signed POST of a form to an AWS query API and returns
@@ -276,7 +344,7 @@ func signAWS(req *http.Request, host, body string, signer awsSigner, signingRegi
 		req.Header.Set("X-Amz-Security-Token", signer.sessionToken)
 	}
 	headers := map[string]string{"host": host, "x-amz-date": amzDate}
-	for _, name := range []string{"Content-Type", "X-Amz-Security-Token"} {
+	for _, name := range []string{"Content-Type", "X-Amz-Content-Sha256", "X-Amz-Security-Token"} {
 		if v := req.Header.Get(name); v != "" {
 			headers[strings.ToLower(name)] = strings.TrimSpace(v)
 		}

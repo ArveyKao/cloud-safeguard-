@@ -742,3 +742,23 @@ func requireOnlyListingBeyond(t *testing.T, policy, resource string) {
 		}
 	}
 }
+
+// An Alibaba credential carries the account's region, as an AWS one carries
+// AWS_REGION: the Alibaba Cloud CLI refuses to run without one (issue 6).
+func TestAlibabaCredentialCarriesRegion(t *testing.T) {
+	a := newAccessEnv(t, model.RoleGuest)
+	req := a.request(accessInput("ecs", "read"))
+	rec := a.credential(req.ID)
+	requireStatus(t, rec, http.StatusOK)
+	var names []string
+	got := map[string]string{}
+	for _, kv := range decodeEnvelope[model.CredentialEnvelope](t, rec).Env {
+		names = append(names, kv.Name)
+		got[kv.Name] = kv.Value
+	}
+	want := "ALIBABA_CLOUD_ACCESS_KEY_ID,ALIBABA_CLOUD_ACCESS_KEY_SECRET,ALIBABA_CLOUD_SECURITY_TOKEN," +
+		"ALIBABA_CLOUD_REGION_ID,CSG_LEASE_ID,CSG_SERVER,CSG_CAPABILITY"
+	if strings.Join(names, ",") != want || got["ALIBABA_CLOUD_REGION_ID"] != demoProviderRegion {
+		t.Fatalf("environment %v, region %q", names, got["ALIBABA_CLOUD_REGION_ID"])
+	}
+}

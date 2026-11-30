@@ -195,11 +195,39 @@ func TestExecPendingTimesOut(t *testing.T) {
 	ls := &leaseServer{createLease: pending, getLease: pending, credential: testCredentialEnvelope()}
 	srv := httptest.NewServer(ls.handler(t, agentTokenA))
 	defer srv.Close()
+	old := pollSleep
+	pollSleep = func(time.Duration) { time.Sleep(50 * time.Millisecond) }
+	t.Cleanup(func() { pollSleep = old })
 
 	ta := newTestApp(t)
 	ta.useServer(srv.URL, agentTokenA)
 	if code := ta.run("exec", "--account", "1234567890123456", "--resource", "ecs", "--permission", "read", "--ttl", "10m", "--wait", "1s", "--", "true"); code != ExitWaitTimeout {
 		t.Fatalf("exit = %d, want %d; stderr = %s", code, ExitWaitTimeout, ta.errOut())
+	}
+}
+
+// While it waits, `access request --wait` says at once which request waits
+// and where it is approved, so the agent can tell the person (issue 8).
+func TestAccessRequestWaitAnnouncesTheRequest(t *testing.T) {
+	pending := testLease(model.LeasePending)
+	ls := &leaseServer{createLease: pending, getLease: pending, credential: testCredentialEnvelope()}
+	srv := httptest.NewServer(ls.handler(t, agentTokenA))
+	defer srv.Close()
+	old := pollSleep
+	pollSleep = func(time.Duration) {}
+	t.Cleanup(func() { pollSleep = old })
+
+	ta := newTestApp(t)
+	ta.useServer(srv.URL, agentTokenA)
+	if code := ta.run("access", "request", "--account", "1234567890123456", "--resource", "ecs", "--permission", "write",
+		"--ttl", "10m", "--reason", "restart nginx", "--wait", "1s"); code != ExitWaitTimeout {
+		t.Fatalf("exit = %d, want %d; stderr = %s", code, ExitWaitTimeout, ta.errOut())
+	}
+	errOut := ta.errOut()
+	for _, want := range []string{"request " + pending.ID, "waits for your owner's approval", srv.URL + "/inbox", "csg access status " + pending.ID} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("stderr lacks %q:\n%s", want, errOut)
+		}
 	}
 }
 

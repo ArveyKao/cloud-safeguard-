@@ -39,6 +39,7 @@ type fakeAWS struct {
 	assumeErr string // an error code AssumeRole answers with
 	iamAllows string // the one IAM action the role allows, if any
 	iamBroken bool   // IAM answers with a server error
+	s3Denied  bool   // the role lacks s3:ListAllMyBuckets
 }
 
 func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
@@ -50,6 +51,22 @@ func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
 		f.headers = append(f.headers, r.Header.Clone())
 		f.mu.Unlock()
 		auth := r.Header.Get("Authorization")
+		if r.Method == http.MethodGet {
+			// S3 ListBuckets: signed with the payload hash and a session token.
+			if !strings.Contains(auth, "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token") ||
+				r.Header.Get("X-Amz-Security-Token") != "temp-token" || r.URL.Path != "/" {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `<Error><Code>SignatureDoesNotMatch</Code><Message>bad</Message></Error>`)
+				return
+			}
+			if f.s3Denied {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>no identity-based policy allows the s3:ListAllMyBuckets action</Message></Error>`)
+				return
+			}
+			fmt.Fprint(w, `<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>`)
+			return
+		}
 		if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=") || !strings.Contains(auth, "SignedHeaders=content-type;host;x-amz-date") &&
 			!strings.Contains(auth, "SignedHeaders=content-type;host;x-amz-date;x-amz-security-token") {
 			http.Error(w, "<ErrorResponse><Error><Code>IncompleteSignature</Code></Error></ErrorResponse>", http.StatusForbidden)
@@ -89,10 +106,11 @@ func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	oldSTS, oldIAM := awsSTSEndpoint, awsIAMEndpoint
+	oldSTS, oldIAM, oldS3 := awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint
 	awsSTSEndpoint = func(string) string { return srv.URL + "/" }
 	awsIAMEndpoint = srv.URL + "/"
-	t.Cleanup(func() { awsSTSEndpoint, awsIAMEndpoint = oldSTS, oldIAM })
+	awsS3Endpoint = func(string) string { return srv.URL + "/" }
+	t.Cleanup(func() { awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint = oldSTS, oldIAM, oldS3 })
 	return srv
 }
 
@@ -172,16 +190,28 @@ func TestAWSConnectionTest(t *testing.T) {
 	for _, form := range f.forms {
 		actions = append(actions, form.Get("Action"))
 	}
-	if strings.Join(actions, ",") != "GetCallerIdentity,AssumeRole,AssumeRole,GetAccountSummary,ListUsers,ListRoles,ListPolicies" {
+	// The last two are the policy check: a list-only probe, then ListBuckets.
+	if strings.Join(actions, ",") != "GetCallerIdentity,AssumeRole,AssumeRole,GetAccountSummary,ListUsers,ListRoles,ListPolicies,AssumeRole," {
 		t.Fatalf("calls %v", actions)
 	}
 	if !strings.Contains(f.forms[1].Get("Policy"), "sts:GetCallerIdentity") || !strings.Contains(f.forms[2].Get("Policy"), "iam:ListUsers") ||
 		strings.Contains(f.forms[2].Get("Policy"), "iam:*") {
 		t.Fatal("probe policies are not the narrow ones")
 	}
+	if p := f.forms[7].Get("Policy"); !strings.Contains(p, "s3:ListAllMyBuckets") || strings.Contains(p, "s3:*") || strings.Contains(p, "s3:Get") {
+		t.Fatalf("list probe policy %s", p)
+	}
+	// A role made from an older template, without s3:ListAllMyBuckets:
+	// passed, with a warning that says what to fix (issue 7).
+	var warning *TestWarning
+	f.s3Denied = true
+	if err := (awsMinter{}).Test(context.Background(), awsRequest()); !errors.As(err, &warning) ||
+		!strings.Contains(warning.Message, "missing s3:ListAllMyBuckets") || !strings.Contains(warning.Message, "Add account") {
+		t.Fatalf("old role policy: %v", err)
+	}
+	f.s3Denied = false
 	// A role that allows any of the IAM reads: passed, with a warning that
 	// names it.
-	var warning *TestWarning
 	for _, action := range []string{"GetAccountSummary", "ListRoles"} {
 		f.iamAllows = action
 		if err := (awsMinter{}).Test(context.Background(), awsRequest()); !errors.As(err, &warning) || !strings.Contains(warning.Message, "iam:"+action+" succeeded") {

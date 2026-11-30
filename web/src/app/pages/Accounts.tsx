@@ -193,7 +193,7 @@ function AccountCard({ account, people, open, onToggle, onChange }: {
         <div>
           <b className="account-name">{account.name}</b>
           <div className="muted small">
-            {account.type === 'aws' ? 'AWS' : 'Alibaba Cloud'} · <span className="mono">{account.cloud_account_id || 'no account ID'}</span> · {account.region}
+            {account.type === 'aws' ? 'AWS' : 'Alibaba Cloud'} · <span className="mono">{account.cloud_account_id || 'no account ID'}</span> · default region {account.region}
             {account.mode === 'mock' && ' · demo'}
           </div>
         </div>

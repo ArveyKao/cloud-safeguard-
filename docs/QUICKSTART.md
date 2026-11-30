@@ -400,7 +400,9 @@ the MCP server. On a real account the shortest validity is 15 minutes.
 ## 2.6 Use the credential with the Alibaba Cloud CLI
 
 The credential arrives as `ALIBABA_CLOUD_ACCESS_KEY_ID`, `ALIBABA_CLOUD_ACCESS_KEY_SECRET`
-and `ALIBABA_CLOUD_SECURITY_TOKEN`, which the Alibaba Cloud CLI and SDKs read.
+and `ALIBABA_CLOUD_SECURITY_TOKEN`, which the Alibaba Cloud CLI and SDKs read, with
+`ALIBABA_CLOUD_REGION_ID` set to the account's region (the CLI refuses to run without one;
+pass `--region` to work in another region).
 
 > **Careful:** the Alibaba Cloud CLI prefers `~/.aliyun/config.json` over environment
 > variables. An old profile with a long-lived AccessKey silently wins. Set
