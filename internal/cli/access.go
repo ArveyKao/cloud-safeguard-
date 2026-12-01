@@ -539,6 +539,12 @@ func (a *App) execWithAccess(client *apiClient, in model.AccessRequestInput, wai
 		}
 	}
 	if req.Status != model.LeaseActive {
+		if req.DeniedReason == "" {
+			if req.Status == model.LeaseExpired {
+				return operationf("request %s expired before your owner approved it; ask again when they can approve it", req.ID)
+			}
+			return operationf("request %s is %s", req.ID, req.Status)
+		}
 		return operationf("request %s is %s: %s", req.ID, req.Status, req.DeniedReason)
 	}
 	envelope, err := a.fetchForExec(client, req.ID)

@@ -439,6 +439,23 @@ describe('hands-on findings, 2026-11-23', () => {
     expect(screen.queryByRole('option', { name: 'Mei' })).toBeNull()
   })
 
+  it('keeps a connection test warning in view, and shows no note before a test', async () => {
+    routes['GET /me/accounts'] = { items: [], total: 0 }
+    routes['GET /me/long-lived'] = { items: [], total: 0 }
+    routes['GET /supervisor/long-lived'] = { items: [], total: 0 }
+    routes['GET /supervisor/accounts'] = { items: [provider], total: 1 }
+    routes['GET /supervisor/people'] = { items: [person], total: 1 }
+    routes['GET /supervisor/bindings'] = { items: [], total: 0 }
+    routes['POST /supervisor/accounts/prv_1/test'] = { ok: true, message: 'ok', warning: 'the role allows only ECS, DNS and OSS', tested_at: '' }
+    wrap(<AccountsPage person={person} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    await screen.findByRole('button', { name: 'Test connection' })
+    expect(screen.queryByText(/original four/)).toBeNull()
+    expect(screen.queryByText(/allows only ECS/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    expect((await screen.findAllByText(/allows only ECS, DNS and OSS/)).length).toBeGreaterThan(0)
+  })
+
   it('does not offer to remove, reset or suspend the last supervisor', async () => {
     routes['GET /supervisor/people'] = { items: [person, jun], total: 2 }
     wrap(<PeoplePage me={person} />)

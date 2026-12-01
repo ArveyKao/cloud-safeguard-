@@ -206,6 +206,27 @@ func TestExecPendingTimesOut(t *testing.T) {
 	}
 }
 
+// A request that expires while exec waits says so plainly, without an empty
+// reason after a colon (internal test, 2026-11-30).
+func TestExecPendingThenExpired(t *testing.T) {
+	ls := &leaseServer{createLease: testLease(model.LeasePending), getLease: testLease(model.LeaseExpired), credential: testCredentialEnvelope()}
+	srv := httptest.NewServer(ls.handler(t, agentTokenA))
+	defer srv.Close()
+	old := pollSleep
+	pollSleep = func(time.Duration) {}
+	t.Cleanup(func() { pollSleep = old })
+
+	ta := newTestApp(t)
+	ta.useServer(srv.URL, agentTokenA)
+	if code := ta.run("exec", "--account", "1234567890123456", "--resource", "ecs", "--permission", "write", "--ttl", "10m",
+		"--reason", "restart nginx", "--wait", "1m", "--", "true"); code == 0 {
+		t.Fatal("exec ran a command for an expired request")
+	}
+	if out := ta.errOut(); !strings.Contains(out, "expired before your owner approved it") || strings.Contains(out, "expired: ") {
+		t.Fatalf("stderr = %s", out)
+	}
+}
+
 // While it waits, `access request --wait` says at once which request waits
 // and where it is approved, so the agent can tell the person (issue 8).
 func TestAccessRequestWaitAnnouncesTheRequest(t *testing.T) {
