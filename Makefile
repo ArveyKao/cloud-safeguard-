@@ -16,7 +16,7 @@ DATA_DIR ?= .demo/data
 DEMO_PORT ?= 18787
 WEB_DIR := web
 
-.PHONY: all build test demo web fmt vet qa clean help
+.PHONY: all build test demo web fmt vet qa clean help catalog
 
 all: build
 
@@ -26,6 +26,7 @@ help:
 	@echo "make demo    end-to-end demo (mock cloud, port $(DEMO_PORT))"
 	@echo "make qa      full QA run (QA_FLAGS=--docker adds the image check)"
 	@echo "make web     build web console only"
+	@echo "make catalog regenerate AWS/Alibaba action catalogs (needs network)"
 	@echo "make fmt     gofmt -w ."
 	@echo "make clean   remove build/ .demo/"
 
@@ -39,6 +40,10 @@ web:
 
 test:
 	$(GO) test ./...
+
+# Regenerates checked-in action catalogs. Needs network; not part of build or CI.
+catalog:
+	$(GO) run ./cmd/catgen -out internal/capcatalog/catalogdata
 
 fmt:
 	$(GO) fmt ./...

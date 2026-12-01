@@ -85,7 +85,7 @@ func TestAWSMockAccountEndToEnd(t *testing.T) {
 		env2[kv.Name] = kv.Value
 	}
 	if env2["AWS_ACCESS_KEY_ID"] == "" || env2["AWS_SECRET_ACCESS_KEY"] == "" || env2["AWS_SESSION_TOKEN"] == "" ||
-		env2["AWS_REGION"] != "eu-west-1" || env2["ALIBABA_CLOUD_ACCESS_KEY_ID"] != "" || env2["CSG_LEASE_ID"] != req.ID {
+		env2["AWS_REGION"] != "eu-west-1" || env2["ALIBABA_CLOUD_ACCESS_KEY_ID"] != "" || env2["ALIBABA_CLOUD_REGION_ID"] != "" || env2["CSG_LEASE_ID"] != req.ID {
 		t.Fatalf("environment names %v", keys(env2))
 	}
 	token := env2["AWS_SESSION_TOKEN"]

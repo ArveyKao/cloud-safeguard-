@@ -44,6 +44,7 @@ func (s *Server) buildHandler() http.Handler {
 	// Access requests (CONTRACT §17.4). The request ID is also the lease ID
 	// for the credential and revoke endpoints above.
 	agentMux.HandleFunc("GET /api/v1/agent/accounts", s.handleAgentListAccounts)
+	agentMux.HandleFunc("GET /api/v1/agent/products", s.handleAgentListProducts)
 	agentMux.HandleFunc("POST /api/v1/agent/access-requests", s.handleAgentCreateAccessRequest)
 	agentMux.HandleFunc("POST /api/v1/agent/long-lived", s.handleAgentLongLivedRequest)
 	agentMux.HandleFunc("GET /api/v1/agent/access-requests/{id}", s.handleAgentGetAccessRequest)

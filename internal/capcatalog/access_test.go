@@ -253,84 +253,34 @@ func TestReservedIDWithLooserParamsIsRefused(t *testing.T) {
 	}
 }
 
-// The role policy the console and the quickstart tell a supervisor to attach
-// must allow exactly what the access templates can ask for: an action missing
-// there fails in the cloud, and an extra one widens what a leaked broker key
-// could reach.
-func TestDocumentedRolePolicyMatchesTheTemplates(t *testing.T) {
-	for _, cloud := range []struct {
-		provider model.ProviderType
-		// first is the first action of the role's Allow list in the files.
-		first  string
-		quoted *regexp.Regexp
-		deny   *regexp.Regexp
-	}{
-		{model.ProviderAliyun, "ecs:Describe*", regexp.MustCompile(`["']((?:ecs|alidns|oss|sts|ram|s3|iam):[A-Za-z*]+)["']`),
-			regexp.MustCompile(`Deny['"]?,\s*["']?Action["']?:\s*\[["']ram:\*["'],\s*["']sts:AssumeRole["']\]`)},
-		{model.ProviderAWS, "s3:GetObject", regexp.MustCompile(`["']((?:ecs|alidns|oss|sts|ram|s3|iam):[A-Za-z*]+)["']`),
-			regexp.MustCompile(`Deny['"]?,\s*["']?Action["']?:\s*\[["']iam:\*["'],\s*["']organizations:\*["'],\s*["']sts:AssumeRole["']\]`)},
-	} {
-		want := map[string]bool{"sts:GetCallerIdentity": true} // the connection test
-		for _, spec := range resourceSpecs {
-			if spec.provider != cloud.provider {
-				continue
-			}
-			for _, list := range [][]string{spec.read, spec.write, spec.full} {
-				for _, action := range list {
-					want[action] = true
-				}
-			}
-			// A list action needs its own entry unless a wildcard read action
-			// of the same type (ecs:Describe*) already covers it.
-			for _, action := range spec.list {
-				covered := false
-				for _, r := range spec.read {
-					if strings.HasSuffix(r, "*") && strings.HasPrefix(action, strings.TrimSuffix(r, "*")) {
-						covered = true
-					}
-				}
-				if !covered {
-					want[action] = true
-				}
-			}
+// The role policy the console tells a supervisor to attach must deny exactly
+// what RoleDenyActions denies (CONTRACT §17.15): a missing entry widens what a
+// leaked broker key could reach, an extra one breaks a product for no reason.
+func TestDocumentedRolePolicyMatchesTheCode(t *testing.T) {
+	raw, err := os.ReadFile("../../web/src/app/rolePolicy.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	quoted := regexp.MustCompile(`'([^']+)'`)
+	for prov, name := range map[model.ProviderType]string{model.ProviderAliyun: "ROLE_DENY", model.ProviderAWS: "AWS_ROLE_DENY"} {
+		start := strings.Index(text, "export const "+name+" = [")
+		if start < 0 {
+			t.Fatalf("rolePolicy.ts has no %s list", name)
 		}
-		for _, file := range []string{"../../web/src/app/rolePolicy.ts", "../../docs/QUICKSTART.md"} {
-			raw, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := string(raw)
-			// Only the role's Allow list: it starts with the cloud's first
-			// action and ends with the connection test's action.
-			start := strings.Index(text, cloud.first)
-			if start < 0 {
-				t.Fatalf("%s: cannot find the %s role's permission policy", file, cloud.provider)
-			}
-			end := strings.Index(text[start:], "sts:GetCallerIdentity")
-			if end < 0 {
-				t.Fatalf("%s: the %s role's permission policy has no end", file, cloud.provider)
-			}
-			end += start + len("sts:GetCallerIdentity") + 1
-			got := map[string]bool{}
-			for _, m := range cloud.quoted.FindAllStringSubmatch(text[start-1:end], -1) {
-				got[m[1]] = true
-			}
-			for action := range want {
-				if !got[action] {
-					t.Errorf("%s: the %s role policy does not allow %s, which a template can ask for", file, cloud.provider, action)
-				}
-			}
-			for action := range got {
-				if !want[action] {
-					t.Errorf("%s: the %s role policy allows %s, which no template asks for", file, cloud.provider, action)
-				}
-				if strings.HasSuffix(action, ":*") {
-					t.Errorf("%s: the %s role policy has the wildcard %s", file, cloud.provider, action)
-				}
-			}
-			if !cloud.deny.MatchString(text) {
-				t.Errorf("%s: the %s role policy does not carry its deny", file, cloud.provider)
-			}
+		end := strings.Index(text[start:], "]")
+		var got []string
+		for _, m := range quoted.FindAllStringSubmatch(text[start:start+end], -1) {
+			got = append(got, m[1])
+		}
+		want := RoleDenyActions(prov)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s in rolePolicy.ts must be, in this order:\n%s", name, "'"+strings.Join(want, "', '")+"'")
+		}
+	}
+	for _, needle := range []string{"Action: '*'"} {
+		if strings.Count(text, needle) < 2 {
+			t.Errorf("rolePolicy.ts: both role policies must allow %s and deny the lists", needle)
 		}
 	}
 }

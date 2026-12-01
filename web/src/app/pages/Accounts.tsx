@@ -160,6 +160,8 @@ function AccountCard({ account, people, open, onToggle, onChange }: {
   const bindings = useLoad(() => (open ? api.bindings(account.id) : Promise.resolve(null)), [open, account.id])
   const [adding, setAdding] = useState('')
   const [rotating, setRotating] = useState(false)
+  // The last test's warning (an outdated role policy, say) stays in view.
+  const [warning, setWarning] = useState('')
   const action = useAction()
   const toast = useToast()
   const { confirm, element: confirmDialog } = useConfirm()
@@ -193,7 +195,7 @@ function AccountCard({ account, people, open, onToggle, onChange }: {
         <div>
           <b className="account-name">{account.name}</b>
           <div className="muted small">
-            {account.type === 'aws' ? 'AWS' : 'Alibaba Cloud'} · <span className="mono">{account.cloud_account_id || 'no account ID'}</span> · {account.region}
+            {account.type === 'aws' ? 'AWS' : 'Alibaba Cloud'} · <span className="mono">{account.cloud_account_id || 'no account ID'}</span> · default region {account.region}
             {account.mode === 'mock' && ' · demo'}
           </div>
         </div>
@@ -244,9 +246,11 @@ function AccountCard({ account, people, open, onToggle, onChange }: {
             Key {account.access_key_id_masked || '—'} · role <span className="mono">{account.role_arn || '—'}</span> ·
             last test {account.last_tested_at ? `${account.last_test_ok ? 'passed' : 'failed'} ${ago(account.last_tested_at)}` : 'never'}
           </p>
+          {warning && <p className="note note-warn">{warning}{account.type === 'aws' ? ' The cloud-safeguard-boundary managed policy, if you use long-lived keys, takes the same document.' : ''}</p>}
           <div className="row-actions left">
             <Button busy={action.busy} onClick={() => action.run(async () => {
               const result = await api.testAccount(account.id)
+              setWarning(result.ok && result.warning ? `Connection works, but ${result.warning}.` : '')
               toast(result.ok ? (result.warning ? `Connection works, but ${result.warning}` : 'Connection works') : `Connection failed: ${result.message}`,
                 result.ok && !result.warning ? 'ok' : 'error')
               onChange()

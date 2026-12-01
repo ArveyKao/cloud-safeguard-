@@ -188,7 +188,52 @@ func (stsMinter) Test(ctx context.Context, req MintRequest) error {
 	if _, err := (stsMinter{}).Mint(ctx, probe); err != nil {
 		return fmt.Errorf("the AccessKey is valid, but it cannot assume the role: %w", err)
 	}
-	return nil
+	return checkAliyunRoleCurrent(ctx, req)
+}
+
+// aliyunProductProbePolicy lets the probe credential list regions of ECS and
+// VPC only.
+const aliyunProductProbePolicy = `{"Version":"1","Statement":[{"Effect":"Allow","Action":["ecs:DescribeRegions","vpc:DescribeRegions"],"Resource":"*"}]}`
+
+// aliyunVPCEndpoint answers the product-access probe.
+var aliyunVPCEndpoint = "https://vpc.aliyuncs.com/"
+
+// checkAliyunRoleCurrent warns when the role allows only the original
+// resource types (ECS, DNS, OSS): product access (CONTRACT §17.15) needs the
+// current role policy, which allows every product. Listing VPC regions is
+// read-only and free; a role made from the older policy cannot do it.
+func checkAliyunRoleCurrent(ctx context.Context, req MintRequest) error {
+	const unchecked = "the connection works, but whether the role's policy is up to date could not be checked: "
+	probe := req
+	probe.DurationSeconds = STSMinDuration
+	probe.PolicyJSON = []byte(aliyunProductProbePolicy)
+	probe.SessionName = "csg-policy-check"
+	cred, err := (stsMinter{}).Mint(ctx, probe)
+	if err != nil {
+		return &TestWarning{Message: unchecked + err.Error()}
+	}
+	params := map[string]string{
+		"AccessKeyId":      cred.AccessKeyID,
+		"SecurityToken":    cred.SecurityToken,
+		"Action":           "DescribeRegions",
+		"Format":           "JSON",
+		"SignatureMethod":  stsSignatureMethod,
+		"SignatureNonce":   newSignatureNonce(),
+		"SignatureVersion": stsSignatureVersion,
+		"Timestamp":        time.Now().UTC().Format(stsTimestampLayout),
+		"Version":          "2016-04-28",
+	}
+	_, err = callAliyunRPC(ctx, aliyunVPCEndpoint, cred.AccessKeySecret, params)
+	switch {
+	case err == nil:
+		return nil
+	case strings.HasPrefix(err.Error(), "Forbidden") || strings.HasPrefix(err.Error(), "NoPermission"):
+		return &TestWarning{Message: "the connection works, but the role " + req.Provider.RoleARN +
+			" allows only ECS, DNS and OSS, so agents cannot use other products: its policy is older than Cloud Safeguard's. " +
+			"Replace the role's permissions policy with the current one (Add account, step 2)"}
+	default:
+		return &TestWarning{Message: unchecked + err.Error()}
+	}
 }
 
 // connectionTestPolicy is the session policy of the connection test's

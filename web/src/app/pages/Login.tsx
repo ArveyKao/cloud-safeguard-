@@ -6,6 +6,9 @@ import { navigate } from '../router'
 import { Button, ErrorNote, Field, useAction } from '../ui'
 import { Logo } from '../Shell'
 
+/** A setup code is 32 URL-safe base64 characters (authn.NewSecret(24)). */
+const looksLikeSetupCode = (s: string) => /^[A-Za-z0-9_-]{32}$/.test(s.trim())
+
 export function LoginPage({ onSignedIn }: { onSignedIn: (s: SessionInfo) => void }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -27,6 +30,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (s: SessionInfo) => void
         <Field label="Code from your authenticator app" value={code} onChange={(v) => setCode(v.replace(/\D/g, '').slice(0, 6))}
           inputMode="numeric" autoComplete="one-time-code" placeholder="123456" />
         <ErrorNote error={action.error} />
+        {/* Decided in the browser from what was typed, so it says nothing about
+            whether the account exists (issue 5). */}
+        {action.error && looksLikeSetupCode(password) ? (
+          <p className="note note-info">
+            That looks like a setup code, not a password. A new account is set up first:{' '}
+            <a href="/setup" onClick={(e) => { e.preventDefault(); navigate('/setup') }}>Set up your account</a>.
+          </p>
+        ) : null}
         <Button kind="primary" type="submit" busy={action.busy} disabled={!username || !password || code.length !== 6}>Sign in</Button>
         <p className="auth-foot">
           First time here? <a href="/setup" onClick={(e) => { e.preventDefault(); navigate('/setup') }}>Set up your account</a> with the code a supervisor gave you.

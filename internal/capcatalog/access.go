@@ -314,17 +314,21 @@ func buildAccessTemplates() map[string]AccessTemplate {
 // LookupAccessTemplate returns the template for a provider type, resource
 // type and permission.
 func LookupAccessTemplate(provider model.ProviderType, resource string, p Permission) (AccessTemplate, bool) {
-	t, ok := accessTemplates[accessTemplateID(provider, resource, p)]
-	return t, ok
+	return AccessTemplateByID(accessTemplateID(provider, resource, p))
 }
 
 // AccessTemplateByID returns the template with the given capability ID.
+// Hand-written resource types come first; products generated from the cloud
+// catalogs (products.go) after.
 func AccessTemplateByID(id string) (AccessTemplate, bool) {
-	t, ok := accessTemplates[id]
-	return t, ok
+	if t, ok := accessTemplates[id]; ok {
+		return t, ok
+	}
+	return productTemplateByID(id)
 }
 
-// AccessResources lists the resource types available for a provider type.
+// AccessResources lists the hand-written resource types of a provider type.
+// Every other product is found with SearchProducts.
 func AccessResources(provider model.ProviderType) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -345,6 +349,9 @@ func ResourceNameHint(provider model.ProviderType, resource string) string {
 			return spec.nameHint
 		}
 	}
+	if _, ok := LookupProduct(provider, resource); ok {
+		return productNameHint(provider, resource)
+	}
 	return ""
 }
 
@@ -353,6 +360,9 @@ func ResourceNameHint(provider model.ProviderType, resource string) string {
 // outside its resource type's service. RenderPolicy calls it for every access
 // template, so a template that drifts above its level can never mint.
 func CheckAccessTemplateLevel(t AccessTemplate, policy []byte) error {
+	if _, curated := accessTemplates[t.Capability.ID]; !curated {
+		return checkProductPolicy(t, policy)
+	}
 	var doc struct {
 		Statement []struct {
 			Effect string          `json:"Effect"`

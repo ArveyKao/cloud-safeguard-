@@ -99,6 +99,10 @@ export interface AccessRequest {
   cloud_account_id: string
   cloud_account_name: string
   resource: string
+  /** Product title when resource is a service code (e.g. "Amazon EC2"); empty for hand-written types. */
+  resource_title?: string
+  /** Actions this level adds that cost money, are high-risk, or may reveal a secret (product requests). */
+  notable?: string[]
   permission: string
   resource_name?: string
   ttl_seconds: number

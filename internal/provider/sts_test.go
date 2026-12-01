@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -286,7 +287,7 @@ func TestAssumeRolePolicyIsCompacted(t *testing.T) {
 		fmt.Fprint(w, `{"Credentials":{"AccessKeyId":"a","AccessKeySecret":"b","SecurityToken":"c","Expiration":"2026-11-08T01:00:00Z"}}`)
 	}))
 	defer srv.Close()
-	stsEndpoint = srv.URL + "/"
+	stsEndpoint, aliyunVPCEndpoint = srv.URL+"/", srv.URL+"/"
 
 	minter, _ := New(model.ModeSTS)
 	spaced := []byte("{\n  \"Version\": \"1\",\n  \"Statement\": []\n}")
@@ -316,7 +317,7 @@ func TestAssumeRoleErrorMapping(t *testing.T) {
 		fmt.Fprint(w, `{"Code":"InvalidAccessKeyId.NotFound","Message":"Specified Access Key is not found.","RequestId":"req-err"}`)
 	}))
 	defer srv.Close()
-	stsEndpoint = srv.URL + "/"
+	stsEndpoint, aliyunVPCEndpoint = srv.URL+"/", srv.URL+"/"
 
 	minter, _ := New(model.ModeSTS)
 	_, err := minter.Mint(context.Background(), MintRequest{
@@ -424,17 +425,21 @@ func TestSTSContextCancelled(t *testing.T) {
 // The connection test proves both halves: the broker AccessKey is valid
 // (GetCallerIdentity) and it can assume the role (one throwaway AssumeRole).
 func TestConnectionTestAgainstFakeSTS(t *testing.T) {
-	oldEndpoint := stsEndpoint
-	defer func() { stsEndpoint = oldEndpoint }()
+	oldEndpoint, oldVPC := stsEndpoint, aliyunVPCEndpoint
+	defer func() { stsEndpoint, aliyunVPCEndpoint = oldEndpoint, oldVPC }()
 
 	queries := map[string]url.Values{}
 	var order []string
 	denyAssume := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		queries[q.Get("Action")] = q
+		if _, seen := queries[q.Get("Action")]; !seen {
+			queries[q.Get("Action")] = q
+		}
 		order = append(order, q.Get("Action"))
 		switch q.Get("Action") {
+		case "DescribeRegions":
+			fmt.Fprint(w, `{"Regions":{"Region":[]}}`)
 		case "GetCallerIdentity":
 			fmt.Fprint(w, `{"AccountId":"1234567890123456","Arn":"acs:ram::1234567890123456:user/csg","RequestId":"req"}`)
 		case "AssumeRole":
@@ -450,7 +455,7 @@ func TestConnectionTestAgainstFakeSTS(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	stsEndpoint = srv.URL + "/"
+	stsEndpoint, aliyunVPCEndpoint = srv.URL+"/", srv.URL+"/"
 
 	minter, _ := New(model.ModeSTS)
 	req := MintRequest{
@@ -464,7 +469,8 @@ func TestConnectionTestAgainstFakeSTS(t *testing.T) {
 	if err := minter.Test(context.Background(), req); err != nil {
 		t.Fatalf("Test() error = %v", err)
 	}
-	if strings.Join(order, ",") != "GetCallerIdentity,AssumeRole" {
+	// The last two are the role policy check (TestAliyunConnectionTestFlagsAnOldRole).
+	if strings.Join(order, ",") != "GetCallerIdentity,AssumeRole,AssumeRole,DescribeRegions" {
 		t.Fatalf("calls = %v", order)
 	}
 	identity := queries["GetCallerIdentity"]
@@ -597,7 +603,7 @@ func TestAssumeRoleUnparseableResponse(t *testing.T) {
 		fmt.Fprint(w, `not-json`)
 	}))
 	defer srv.Close()
-	stsEndpoint = srv.URL + "/"
+	stsEndpoint, aliyunVPCEndpoint = srv.URL+"/", srv.URL+"/"
 
 	minter, _ := New(model.ModeSTS)
 	_, err := minter.Mint(context.Background(), MintRequest{
@@ -625,7 +631,7 @@ func TestAssumeRoleNeedsNestedCredentials(t *testing.T) {
 		fmt.Fprint(w, `{"AccessKeyId":"STS.flat","AccessKeySecret":"flat-secret","SecurityToken":"flat-token","Expiration":"2026-11-08T01:00:00Z","RequestId":"r"}`)
 	}))
 	defer srv.Close()
-	stsEndpoint = srv.URL + "/"
+	stsEndpoint, aliyunVPCEndpoint = srv.URL+"/", srv.URL+"/"
 
 	minter, _ := New(model.ModeSTS)
 	cred, err := minter.Mint(context.Background(), MintRequest{
@@ -667,5 +673,61 @@ func TestAssumeRoleRefusesAnOversizedPolicy(t *testing.T) {
 	}
 	if called {
 		t.Fatal("an oversized policy was sent to STS")
+	}
+}
+
+// The Alibaba Cloud connection test passes with a warning when the role was
+// made from the policy of the original resource types (ECS, DNS, OSS only):
+// other products need the current role policy (CONTRACT §17.15).
+func TestAliyunConnectionTestFlagsAnOldRole(t *testing.T) {
+	oldSTS, oldVPC, oldClient := stsEndpoint, aliyunVPCEndpoint, stsHTTPClient
+	defer func() { stsEndpoint, aliyunVPCEndpoint, stsHTTPClient = oldSTS, oldVPC, oldClient }()
+	vpcDenied := false
+	var actions []string
+	var probePolicy, vpcToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		actions = append(actions, r.URL.Path+" "+q.Get("Action"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/sts/" && q.Get("Action") == "GetCallerIdentity":
+			fmt.Fprint(w, `{"AccountId":"1234567890123456"}`)
+		case r.URL.Path == "/sts/" && q.Get("Action") == "AssumeRole":
+			if q.Get("RoleSessionName") == "csg-policy-check" {
+				probePolicy = q.Get("Policy")
+			}
+			fmt.Fprint(w, `{"Credentials":{"AccessKeyId":"STS.probe","AccessKeySecret":"probe-secret","SecurityToken":"probe-token","Expiration":"2099-01-01T00:00:00Z"}}`)
+		case r.URL.Path == "/vpc/" && q.Get("Action") == "DescribeRegions":
+			vpcToken = q.Get("SecurityToken")
+			if vpcDenied {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"Code":"Forbidden.RAM","Message":"User not authorized to operate on the specified resource."}`)
+				return
+			}
+			fmt.Fprint(w, `{"Regions":{"Region":[]}}`)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	stsEndpoint, aliyunVPCEndpoint, stsHTTPClient = srv.URL+"/sts/", srv.URL+"/vpc/", srv.Client()
+	req := MintRequest{
+		Provider:          model.Provider{ID: "prv_test", RoleARN: "acs:ram::1234567890123456:role/cloud-safeguard", Region: "cn-hangzhou"},
+		BrokerAccessKeyID: "LTAI5tBrokerTestKey", BrokerAccessKeySecret: "broker-secret",
+	}
+	if err := (stsMinter{}).Test(context.Background(), req); err != nil {
+		t.Fatalf("current role: %v", err)
+	}
+	if got := strings.Join(actions, ","); got != "/sts/ GetCallerIdentity,/sts/ AssumeRole,/sts/ AssumeRole,/vpc/ DescribeRegions" {
+		t.Fatalf("calls %s", got)
+	}
+	if probePolicy != aliyunProductProbePolicy || vpcToken != "probe-token" {
+		t.Fatalf("probe policy %q, token %q", probePolicy, vpcToken)
+	}
+	vpcDenied = true
+	var warning *TestWarning
+	if err := (stsMinter{}).Test(context.Background(), req); !errors.As(err, &warning) ||
+		!strings.Contains(warning.Message, "allows only ECS, DNS and OSS") || !strings.Contains(warning.Message, "Add account") {
+		t.Fatalf("old role: %v", err)
 	}
 }

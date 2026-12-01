@@ -1,27 +1,35 @@
-// The RAM setup a supervisor does once per cloud account. docs/QUICKSTART.md
-// Part 2 shows the same names and policies; a Go test keeps the action list
-// in step with the access templates.
+// The IAM/RAM setup a supervisor does once per cloud account. docs/QUICKSTART.md
+// Part 2 points here for the role permissions policy; a Go test keeps the
+// deny lists in step with RoleDenyActions.
 
-/** The RAM role Cloud Safeguard assumes. */
+/** The RAM/IAM role Cloud Safeguard assumes. */
 export const ROLE_NAME = 'cloud-safeguard'
-/** The RAM user whose AccessKey Cloud Safeguard stores. */
+/** The RAM/IAM user whose AccessKey Cloud Safeguard stores. */
 export const BROKER_USER = 'cloud-safeguard-broker'
 
 export const roleArn = (accountId: string) => `acs:ram::${accountId}:role/${ROLE_NAME}`
 
 /**
- * Everything the access templates can ask for, and nothing else. No wildcard
- * per service: ecs:* would include ecs:ModifyInstanceAttribute, which can set
- * an instance's login password.
+ * The role allows every product; it denies identity, accounts, billing, STS
+ * credential actions and actions that give a shell or run code. Each key
+ * Cloud Safeguard hands out is then narrowed to one product and level.
+ * Order must match RoleDenyActions(aliyun) exactly (capcatalog test).
  */
-export const ROLE_ACTIONS = [
-  'ecs:Describe*', 'ecs:StartInstance', 'ecs:StopInstance', 'ecs:RebootInstance',
-  'ecs:RunInstances', 'ecs:CreateInstance', 'ecs:DeleteInstance',
-  'alidns:Describe*', 'alidns:AddDomainRecord', 'alidns:UpdateDomainRecord',
-  'alidns:DeleteDomainRecord', 'alidns:SetDomainRecordStatus', 'alidns:AddDomain', 'alidns:DeleteDomain',
-  'oss:Get*', 'oss:List*', 'oss:PutObject', 'oss:DeleteObject', 'oss:AbortMultipartUpload',
-  'oss:PutBucket', 'oss:DeleteBucket',
-  'sts:GetCallerIdentity',
+export const ROLE_DENY = [
+  'actiontrail:DeleteTrail', 'actiontrail:StopLogging', 'actiontrail:UpdateTrail', 'bss:*',
+  'bssapi:*', 'cloudsso:*', 'cs:DescribeClusterUserKubeconfig', 'ecs:AttachKeyPair',
+  'ecs:CreateCommand', 'ecs:CreateLaunchTemplateVersion', 'ecs:DescribeInstanceVncUrl',
+  'ecs:InvokeCommand', 'ecs:ModifyCommand', 'ecs:ModifyImageSharePermission',
+  'ecs:ModifyInstanceAttribute', 'ecs:ModifyInstanceVncPasswd',
+  'ecs:ModifyLaunchTemplateDefaultVersion', 'ecs:ModifySnapshotAttribute', 'ecs:ReInitDisk',
+  'ecs:ReplaceSystemDisk', 'ecs:RunCommand', 'ecs:SendFile', 'ecs:StartTerminalSession',
+  'fc:CreateFunction', 'fc:UpdateFunction', 'ims:*', 'oos:CreateTemplate', 'oos:StartExecution',
+  'oos:UpdateParameter', 'oos:UpdateSecretParameter', 'oos:UpdateTemplate', 'oss:PutBucketAcl',
+  'oss:PutBucketPolicy', 'oss:PutObjectAcl', 'ram:*', 'rdc:*', 'resourcemanager:*',
+  'ros:ContinueCreateStack', 'ros:CreateChangeSet', 'ros:CreateStack', 'ros:CreateStackGroup',
+  'ros:CreateStackInstances', 'ros:ExecuteChangeSet', 'ros:UpdateStack', 'ros:UpdateStackGroup',
+  'ros:UpdateStackInstances', 'sts:AssumeRole', 'swas-open:LoginInstance', 'swas-open:ResetSystem',
+  'swas-open:RunCommand', 'swas-open:UpdateInstanceAttribute',
 ]
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
@@ -45,8 +53,8 @@ export const trustPolicy = (accountId: string) => json({
 export const rolePermissions = () => json({
   Version: '1',
   Statement: [
-    { Effect: 'Allow', Action: ROLE_ACTIONS, Resource: '*' },
-    { Effect: 'Deny', Action: ['ram:*', 'sts:AssumeRole'], Resource: '*' },
+    { Effect: 'Allow', Action: '*', Resource: '*' },
+    { Effect: 'Deny', Action: ROLE_DENY, Resource: '*' },
   ],
 })
 
@@ -54,13 +62,53 @@ export const rolePermissions = () => json({
 
 export const awsRoleArn = (accountId: string) => `arn:aws:iam::${accountId}:role/${ROLE_NAME}`
 
-/** Everything the AWS access templates can ask for, and nothing else. */
-export const AWS_ROLE_ACTIONS = [
-  's3:GetObject', 's3:GetObjectVersion', 's3:GetBucketLocation', 's3:ListBucket', 's3:ListBucketVersions',
-  's3:ListBucketMultipartUploads', 's3:ListMultipartUploadParts',
-  's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload',
-  's3:CreateBucket', 's3:DeleteBucket', 's3:ListAllMyBuckets',
-  'sts:GetCallerIdentity',
+/**
+ * Same shape as ROLE_DENY for AWS. Order must match RoleDenyActions(aws).
+ */
+export const AWS_ROLE_DENY = [
+  'access-analyzer:*', 'account:*', 'airflow:CreateCliToken', 'airflow:CreateWebLoginToken',
+  'apprunner:UpdateService', 'aws-portal:*', 'batch:RegisterJobDefinition', 'batch:SubmitJob',
+  'billing:*', 'cloud9:ActivateEC2Remote', 'cloud9:CreateEnvironmentSSH',
+  'cloudformation:ContinueUpdateRollback', 'cloudformation:CreateChangeSet',
+  'cloudformation:CreateStack', 'cloudformation:CreateStackInstances',
+  'cloudformation:CreateStackSet', 'cloudformation:ExecuteChangeSet', 'cloudformation:UpdateStack',
+  'cloudformation:UpdateStackInstances', 'cloudformation:UpdateStackSet',
+  'cloudtrail:DeleteEventDataStore', 'cloudtrail:DeleteTrail', 'cloudtrail:PutEventSelectors',
+  'cloudtrail:StopLogging', 'cloudtrail:UpdateTrail', 'codebuild:RetryBuild',
+  'codebuild:RetryBuildBatch', 'codebuild:StartBuild', 'codebuild:StartBuildBatch',
+  'codebuild:StartCommandExecution', 'codebuild:StartSandbox', 'codebuild:UpdateProject',
+  'cognito-identity:*', 'config:DeleteConfigurationRecorder', 'config:DeleteDeliveryChannel',
+  'config:StopConfigurationRecorder', 'consolidatedbilling:*', 'datapipeline:ActivatePipeline',
+  'datapipeline:PutPipelineDefinition', 'ec2-instance-connect:OpenTunnel',
+  'ec2-instance-connect:SendSSHPublicKey', 'ec2-instance-connect:SendSerialConsoleSSHPublicKey',
+  'ec2:AssociateIamInstanceProfile', 'ec2:CreateLaunchTemplateVersion',
+  'ec2:CreateReplaceRootVolumeTask', 'ec2:GetPasswordData', 'ec2:ModifyImageAttribute',
+  'ec2:ModifyInstanceAttribute', 'ec2:ModifyLaunchTemplate', 'ec2:ModifySnapshotAttribute',
+  'ec2:ReplaceIamInstanceProfileAssociation', 'ecr:SetRepositoryPolicy', 'ecs:ExecuteCommand',
+  'ecs:RegisterTaskDefinition', 'ecs:RunTask', 'ecs:StartTask', 'ecs:UpdateService',
+  'eks:AssociateAccessPolicy', 'eks:CreateAccessEntry', 'eks:UpdateAccessEntry',
+  'elasticbeanstalk:UpdateConfigurationTemplate', 'elasticbeanstalk:UpdateEnvironment',
+  'elasticmapreduce:AddJobFlowSteps', 'emr-containers:StartJobRun', 'glue:CreateTrigger',
+  'glue:RunStatement', 'glue:StartJobRun', 'glue:StartTrigger', 'glue:StartWorkflowRun',
+  'glue:UpdateDevEndpoint', 'glue:UpdateJob', 'glue:UpdateTrigger', 'guardduty:DeleteDetector',
+  'guardduty:UpdateDetector', 'iam:*', 'identitystore-auth:*', 'identitystore:*', 'invoicing:*',
+  'kms:CreateGrant', 'kms:PutKeyPolicy', 'lambda:AddPermission', 'lambda:CreateFunctionUrlConfig',
+  'lambda:PublishLayerVersion', 'lambda:UpdateFunctionCode', 'lambda:UpdateFunctionConfiguration',
+  'lambda:UpdateFunctionUrlConfig', 'lightsail:DownloadDefaultKeyPair',
+  'lightsail:GetInstanceAccessDetails', 'lightsail:GetRelationalDatabaseMasterUserPassword',
+  'organizations:*', 'payments:*', 'purchase-orders:*', 'ram:*',
+  'rds:ModifyDBClusterSnapshotAttribute', 'rds:ModifyDBSnapshotAttribute', 'rolesanywhere:*',
+  's3:PutAccountPublicAccessBlock', 's3:PutBucketAcl', 's3:PutBucketPolicy',
+  's3:PutBucketPublicAccessBlock', 's3:PutObjectAcl', 'sagemaker:CreatePresignedDomainUrl',
+  'sagemaker:CreatePresignedNotebookInstanceUrl', 'sagemaker:UpdateNotebookInstance',
+  'sagemaker:UpdateNotebookInstanceLifecycleConfig', 'secretsmanager:PutResourcePolicy',
+  'securityhub:DisableSecurityHub', 'signin:*', 'sns:AddPermission', 'sqs:AddPermission',
+  'ssm:CreateAssociation', 'ssm:CreateDocument', 'ssm:PutParameter', 'ssm:ResumeSession',
+  'ssm:SendCommand', 'ssm:StartAutomationExecution', 'ssm:StartChangeRequestExecution',
+  'ssm:StartSession', 'ssm:UpdateAssociation', 'ssm:UpdateDocument', 'sso-admin:*',
+  'sso-directory:*', 'sso-oauth:*', 'sso:*', 'states:StartExecution', 'states:StartSyncExecution',
+  'states:UpdateStateMachine', 'sts:AssumeRole*', 'sts:GetFederationToken',
+  'sts:GetServiceBearerToken', 'sts:GetSessionToken', 'tax:*',
 ]
 
 /** Attached to the IAM user: its only permission. */
@@ -82,8 +130,8 @@ export const awsTrustPolicy = (accountId: string) => json({
 export const awsRolePermissions = () => json({
   Version: '2012-10-17',
   Statement: [
-    { Effect: 'Allow', Action: AWS_ROLE_ACTIONS, Resource: '*' },
-    { Effect: 'Deny', Action: ['iam:*', 'organizations:*', 'sts:AssumeRole'], Resource: '*' },
+    { Effect: 'Allow', Action: '*', Resource: '*' },
+    { Effect: 'Deny', Action: AWS_ROLE_DENY, Resource: '*' },
   ],
 })
 

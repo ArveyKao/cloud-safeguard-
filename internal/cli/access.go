@@ -128,8 +128,9 @@ func (a *App) runAccounts(args []string) error {
 	fs := a.newFlagSet("accounts", `Usage: csg accounts [--json]
 
 Lists the cloud accounts this agent may ask for: the role it inherits from its
-owner, the highest permission that role allows, and how far access is issued
-without waiting for the owner.
+owner, the highest permission that role allows, how far access is issued
+without waiting for the owner, and how many products beyond the hand-written
+resource types can be requested (csg products --type …).
 `)
 	cf := a.addClientFlags(fs)
 	jsonOut := fs.Bool("json", false, "print JSON")
@@ -159,10 +160,94 @@ without waiting for the owner.
 	}
 	rows := make([][]string, 0, len(list.Items))
 	for _, acct := range list.Items {
+		products := "-"
+		if acct.Products > 0 {
+			products = fmt.Sprintf("+ %d products: csg products --type %s", acct.Products, acct.ProviderType)
+		}
 		rows = append(rows, []string{acct.CloudAccountID, acct.Name, string(acct.Role), acct.HighestPermission,
-			acct.AutomaticUpTo, strings.Join(acct.Resources, ",")})
+			acct.AutomaticUpTo, strings.Join(acct.Resources, ","), products})
 	}
-	writeTable(a.Stdout, []string{"CLOUD ACCOUNT", "NAME", "ROLE", "UP TO", "AUTOMATIC", "RESOURCES"}, rows)
+	writeTable(a.Stdout, []string{"CLOUD ACCOUNT", "NAME", "ROLE", "UP TO", "AUTOMATIC", "RESOURCES", "PRODUCTS"}, rows)
+	return nil
+}
+
+// runProducts implements `csg products`.
+func (a *App) runProducts(args []string) error {
+	fs := a.newFlagSet("products", `Usage: csg products --type aws|aliyun [WORDS...]
+       csg products --account CLOUD_ACCOUNT_ID [WORDS...]
+
+Lists cloud products an agent can request by service code (for example ec2,
+lambda, rds). WORDS narrow the list: every word must appear in the service
+code or title. At most 50 rows; use more words when the list is truncated.
+--account looks the provider type up from csg accounts.
+`)
+	cf := a.addClientFlags(fs)
+	provType := fs.String("type", "", "aws or aliyun")
+	account := fs.String("account", "", "cloud account ID: look the type up from csg accounts")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	positionals, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	*provType = strings.ToLower(strings.TrimSpace(*provType))
+	*account = strings.TrimSpace(*account)
+	if (*provType == "") == (*account == "") {
+		return usagef("products requires exactly one of --type or --account")
+	}
+	if *provType != "" && *provType != "aws" && *provType != "aliyun" {
+		return usagef("--type must be aws or aliyun")
+	}
+	client, err := a.agentClient(cf)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if *account != "" {
+		var list struct {
+			Items []model.AgentAccount `json:"items"`
+		}
+		if err := client.get(ctx, apiPrefix+"/agent/accounts", &list); err != nil {
+			return err
+		}
+		var match *model.AgentAccount
+		for i := range list.Items {
+			if list.Items[i].CloudAccountID == *account {
+				match = &list.Items[i]
+				break
+			}
+		}
+		if match == nil {
+			return usagef("no cloud account %q among yours (see csg accounts)", *account)
+		}
+		*provType = string(match.ProviderType)
+	}
+	q := strings.Join(positionals, " ")
+	path := apiPrefix + "/agent/products?provider_type=" + url.QueryEscape(*provType)
+	if q != "" {
+		path += "&q=" + url.QueryEscape(q)
+	}
+	var list struct {
+		Items []model.AgentProduct `json:"items"`
+		Total int                  `json:"total"`
+	}
+	if err := client.get(ctx, path, &list); err != nil {
+		return err
+	}
+	if *jsonOut {
+		return a.printJSON(list)
+	}
+	if len(list.Items) == 0 {
+		fmt.Fprintln(a.Stdout, "no products match")
+		return nil
+	}
+	rows := make([][]string, 0, len(list.Items))
+	for _, p := range list.Items {
+		rows = append(rows, []string{p.Service, strings.Join(p.Levels, ","), p.Title})
+	}
+	writeTable(a.Stdout, []string{"SERVICE", "LEVELS", "TITLE"}, rows)
+	if list.Total > len(list.Items) {
+		fmt.Fprintf(a.Stdout, "%d of %d; narrow it with more words\n", len(list.Items), list.Total)
+	}
 	return nil
 }
 
@@ -174,10 +259,10 @@ type accessFlags struct {
 func addAccessFlags(fs *flagSet) accessFlags {
 	return accessFlags{
 		account:    fs.String("account", "", "cloud account ID (required)"),
-		resource:   fs.String("resource", "", "resource type: ecs, dns, oss (Alibaba Cloud) or s3 (AWS) (required)"),
+		resource:   fs.String("resource", "", "resource type (ecs, dns, oss, s3) or a product service code from csg products (required)"),
 		permission: fs.String("permission", "", "read, write or full (required)"),
 		ttl:        fs.String("ttl", "", "validity period, e.g. 15m (required)"),
-		name:       fs.String("name", "", "one resource (instance ID, domain, bucket); default all"),
+		name:       fs.String("name", "", "one resource or ARN; for a product omit for all, or give one ARN of that product"),
 		reason:     fs.String("reason", "", "shown to your owner; required for write and full"),
 		lifetime:   fs.String("max-lifetime", "", "how long the credential may be refreshed, e.g. 24h (default 8h)"),
 	}
@@ -293,11 +378,16 @@ csg credential --lease ID --export.
 
 func (a *App) runAccessRequest(args []string) error {
 	fs := a.newFlagSet("access request", `Usage: csg access request --account ID --resource R --permission P --ttl DUR
-                          [--name NAME] [--reason TEXT] [--wait DUR] [--json]
+                          [--name NAME] [--reason TEXT] [--max-lifetime DUR] [--wait DUR] [--json]
 
 Asks for short-lived access. Read access is usually issued at once; write and
 full may wait for your owner to approve in the console (--wait polls). Fetch
 the credential with csg credential --lease <request id> --export.
+
+Each key lasts --ttl. Until --max-lifetime (8h unless you say) you may get new
+keys under the same request with csg access refresh; your owner approves the
+whole window. Ask only for what the task needs: for a short task, set
+--max-lifetime to the --ttl.
 `)
 	cf := a.addClientFlags(fs)
 	af := addAccessFlags(fs)
@@ -328,6 +418,9 @@ the credential with csg credential --lease <request id> --export.
 		return err
 	}
 	if waitSeconds > 0 {
+		if req.Status == model.LeasePending {
+			a.announceWait("csg access request", client, req, time.Duration(waitSeconds)*time.Second)
+		}
 		req, err = a.waitForAccess(ctx, client, req, time.Duration(waitSeconds)*time.Second)
 		if err != nil {
 			a.printAccess(req, *jsonOut)
@@ -357,6 +450,15 @@ func (a *App) runAccessStatus(args []string) error {
 		return err
 	}
 	return a.emitAccess(req, *jsonOut)
+}
+
+// announceWait tells, before polling starts, which request waits, where the
+// owner approves it and until when the CLI waits, so an agent can pass it on
+// to the person (issue 8). It goes to stderr: stdout stays the result.
+func (a *App) announceWait(who string, client *apiClient, req model.AccessRequest, wait time.Duration) {
+	fmt.Fprintf(a.Stderr, "%s: request %s (%s) waits for your owner's approval in the console:\n  %s/inbox\nWaiting until %s; check it from another shell with csg access status %s\n",
+		who, displayString(req.ID), formatAccessLabel(req.Permission, req.Resource, req.ResourceName),
+		strings.TrimRight(displayString(client.baseURL), "/"), time.Now().Add(wait).Local().Format("15:04"), displayString(req.ID))
 }
 
 // waitForAccess polls a pending request until the owner decides or timeout.
@@ -428,7 +530,7 @@ func (a *App) execWithAccess(client *apiClient, in model.AccessRequestInput, wai
 		return err
 	}
 	if req.Status == model.LeasePending {
-		fmt.Fprintf(a.Stderr, "csg exec: request %s waits for your owner's approval in the console\n", req.ID)
+		a.announceWait("csg exec", client, req, wait)
 		var err error
 		if req, err = a.waitForAccess(ctx, client, req, wait); err != nil {
 			// The command will not run: do not leave the request behind.
@@ -437,6 +539,12 @@ func (a *App) execWithAccess(client *apiClient, in model.AccessRequestInput, wai
 		}
 	}
 	if req.Status != model.LeaseActive {
+		if req.DeniedReason == "" {
+			if req.Status == model.LeaseExpired {
+				return operationf("request %s expired before your owner approved it; ask again when they can approve it", req.ID)
+			}
+			return operationf("request %s is %s", req.ID, req.Status)
+		}
 		return operationf("request %s is %s: %s", req.ID, req.Status, req.DeniedReason)
 	}
 	envelope, err := a.fetchForExec(client, req.ID)

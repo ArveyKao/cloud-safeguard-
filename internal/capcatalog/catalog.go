@@ -246,14 +246,22 @@ func RenderPolicy(cap model.Capability, params map[string]string) ([]byte, error
 	// The template itself must be a valid policy with at least one
 	// statement: once the deny statement is appended, an empty or null
 	// Statement would no longer look empty (CONTRACT §16.3 rule 0).
-	if err := CheckPolicy(cap.Access, rendered); err != nil {
+	// A product key generated from a cloud catalog is checked action by
+	// action against that catalog (checkProductPolicy, below), which is
+	// stricter than the read-verb rule: a read key may name a read action
+	// such as dynamodb:Scan that has no read verb. The other rules apply.
+	guardAccess := cap.Access
+	if product, ok := productTemplateByID(cap.ID); ok && sameAccessTemplate(product.Capability, cap) && guardAccess == model.AccessRead {
+		guardAccess = model.AccessWrite
+	}
+	if err := CheckPolicy(guardAccess, rendered); err != nil {
 		return nil, err
 	}
 	withDeny, err := appendDenyStatement(rendered, DenyStatementFor(cap.ProviderType))
 	if err != nil {
 		return nil, fmt.Errorf("policy template of capability %s cannot carry the mandatory deny statement: %v", cap.ID, err)
 	}
-	if err := CheckPolicy(cap.Access, withDeny); err != nil {
+	if err := CheckPolicy(guardAccess, withDeny); err != nil {
 		return nil, err
 	}
 	// IDs reserved for access templates render only the template defined in

@@ -106,8 +106,16 @@ func (s *Server) Tools() []Tool {
 	return []Tool{
 		{
 			Name:        "list_accounts",
-			Description: "List the cloud accounts you may ask for access to, the role you inherit from the person who owns you, the highest permission it allows, and how far access is issued without waiting for that person.",
+			Description: "List the cloud accounts you may ask for access to, the role you inherit from the person who owns you, the highest permission it allows, how far access is issued without waiting for that person, and how many products beyond the hand-written resource types can be requested.",
 			InputSchema: schema(nil, map[string]any{}),
+		},
+		{
+			Name:        "search_products",
+			Description: "Find a cloud product by words in its service code or title. Use the returned service code as request_access's resource to ask for that product (any AWS or Alibaba Cloud product, not only the hand-written resource types).",
+			InputSchema: schema([]string{"provider_type"}, map[string]any{
+				"provider_type": map[string]any{"type": "string", "enum": []string{"aws", "aliyun"}, "description": "Which cloud's product catalog to search."},
+				"query":         str("Optional words; every word must appear in the service code or title. Omit to list the first page."),
+			}),
 		},
 		{
 			Name: "request_access",
@@ -116,12 +124,12 @@ func (s *Server) Tools() []Tool {
 				"then tell the user and call check_status later. You can never get IAM or RAM management.",
 			InputSchema: schema([]string{"cloud_account_id", "resource", "permission", "ttl_seconds"}, map[string]any{
 				"cloud_account_id": str("Cloud account ID, from list_accounts."),
-				"resource":         str("Resource type, from list_accounts (for example ecs, dns, oss on Alibaba Cloud, s3 on AWS)."),
+				"resource":         str("A resource type from list_accounts (ecs, dns, oss, s3) or a product service code from search_products (for example ec2, lambda, rds)."),
 				"permission":       map[string]any{"type": "string", "enum": []string{"read", "write", "full"}},
 				"ttl_seconds":      map[string]any{"type": "integer", "minimum": 1, "description": "How long one key stays valid. Ask for no more than the task needs; refresh_credential gives a new key later."},
 				"max_lifetime_seconds": map[string]any{"type": "integer", "minimum": 1,
-					"description": "Optional: how long you may keep refreshing the key with refresh_credential, from first issue. Default 8 hours."},
-				"resource_name": str("Optional: one resource (instance ID, domain, bucket). Omit for all resources of that type."),
+					"description": "Optional: how long you may keep refreshing the key with refresh_credential, from first issue. Default 8 hours; your owner approves the whole window, so for a short task set it to ttl_seconds."},
+				"resource_name": str("Optional: one resource (instance ID, domain, bucket). For a product, omit for all or give one ARN of that product."),
 				"reason":        str("Why you need it. Required for write and full; your owner sees it."),
 			}),
 		},
@@ -243,8 +251,8 @@ func (s *Server) Handle(ctx context.Context, req Request) (Response, bool) {
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "cloud-safeguard", "version": model.Version},
-			"instructions": "Use list_accounts to see where you may ask for access, request_access to get short-lived scoped credentials, " +
-				"get_credential to prepare them for a shell, refresh_credential for a new key before one expires, and revoke when done. Ask for the lowest permission and shortest validity that does the job.",
+			"instructions": "Use list_accounts to see where you may ask for access, search_products to find a product service code for request_access's resource, " +
+				"request_access to get short-lived scoped credentials, get_credential to prepare them for a shell, refresh_credential for a new key before one expires, and revoke when done. Ask for the lowest permission and shortest validity that does the job.",
 		}
 	case "ping":
 		resp.Result = map[string]any{}
@@ -339,6 +347,24 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 			return "No cloud accounts. The person who owns you has no role on any cloud account yet; a supervisor gives them one.", nil
 		}
 		return ToJSON(list.Items), nil
+
+	case "search_products":
+		prov := getStr("provider_type")
+		if prov != "aws" && prov != "aliyun" {
+			return "", errors.New("provider_type must be aws or aliyun")
+		}
+		path := apiPrefix + "/agent/products?provider_type=" + url.QueryEscape(prov)
+		if q := getStr("query"); q != "" {
+			path += "&q=" + url.QueryEscape(q)
+		}
+		var list struct {
+			Items []model.AgentProduct `json:"items"`
+			Total int                  `json:"total"`
+		}
+		if err := s.Backend.Call(ctx, "GET", path, nil, &list); err != nil {
+			return "", err
+		}
+		return ToJSON(map[string]any{"items": list.Items, "total": list.Total}), nil
 
 	case "request_access":
 		ttl, ok := args["ttl_seconds"].(float64)

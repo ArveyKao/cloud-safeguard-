@@ -246,6 +246,7 @@ func TestE2EMCPServer(t *testing.T) {
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"request_access","arguments":{"cloud_account_id":"` + e2eAccount + `","resource":"ecs","permission":"full","ttl_seconds":60,"reason":"x"}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"check_status","arguments":{"request_id":"../../etc/passwd"}}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"no/such/method"}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"search_products","arguments":{"provider_type":"aliyun","query":"ecs"}}}`,
 		`not json`,
 	}
 	ta.app.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
@@ -270,7 +271,7 @@ func TestE2EMCPServer(t *testing.T) {
 		responses[string(id)] = m
 	}
 	// Exactly one reply has no id: the parse error. The notification gets none.
-	if len(responses) != 7 || parseErr == nil || nullIDs != 1 {
+	if len(responses) != 8 || parseErr == nil || nullIDs != 1 {
 		t.Fatalf("got %d responses (notifications must get none): %v", len(responses), responses)
 	}
 	result := func(id string) map[string]any {
@@ -288,7 +289,7 @@ func TestE2EMCPServer(t *testing.T) {
 	if v := result("1")["protocolVersion"]; v != "2025-06-18" {
 		t.Fatalf("protocol version = %v", v)
 	}
-	if tools, _ := result("2")["tools"].([]any); len(tools) != 7 {
+	if tools, _ := result("2")["tools"].([]any); len(tools) != 8 {
 		t.Fatalf("tools = %v", result("2"))
 	}
 	if s, isErr := text("3"); isErr || !strings.Contains(s, e2eAccount) {
@@ -309,11 +310,14 @@ func TestE2EMCPServer(t *testing.T) {
 	if e := responses["7"]["error"]; e == nil {
 		t.Fatal("unknown method got no error")
 	}
+	if s, isErr := text("8"); isErr || !strings.Contains(s, `"total"`) {
+		t.Fatalf("search_products = %s", s)
+	}
 
 	// get_credential writes a private file and never returns the secret.
 	id := read["id"].(string)
 	ta.stdout.Reset()
-	ta.app.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_credential","arguments":{"request_id":"` + id + `"}}}` + "\n")
+	ta.app.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_credential","arguments":{"request_id":"` + id + `"}}}` + "\n")
 	ta.run("mcp")
 	out := ta.out()
 	credPath, _ := ta.app.credentialPath(id)

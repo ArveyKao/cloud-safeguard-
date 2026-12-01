@@ -9,6 +9,7 @@ import { PeoplePage } from './pages/People'
 import { SettingsPage } from './pages/Settings'
 import { AccountsPage } from './pages/Accounts'
 import { AddAccountPage } from './pages/AddAccount'
+import { LoginPage } from './pages/Login'
 import { LongLivedConfirmPage } from './pages/LongLived'
 import { SignInApprovalPage } from './pages/SignInApproval'
 import { rememberSignIn, takeSignIn } from './App'
@@ -70,6 +71,46 @@ describe('server text is shown as text', () => {
     await screen.findByText(`“${evil}”`)
     expect(container.querySelectorAll('img').length).toBe(0)
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined()
+  })
+})
+
+describe('approval card', () => {
+  const pending = (ttl: number, lifetime: number, extra: Record<string, unknown> = {}) => {
+    routes['GET /me/requests'] = {
+      items: [{ id: 'lea_1', agent_name: 'a', cloud_account_id: '1', cloud_account_name: 'acct', resource: 'oss',
+        permission: 'write', ttl_seconds: ttl, max_lifetime_seconds: lifetime, reason: 'r', status: 'pending',
+        created_at: new Date().toISOString(), ...extra }],
+      total: 1,
+    }
+  }
+  it('leads with the whole refresh window, not the key length (issue 9)', async () => {
+    pending(900, 8 * 3600)
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    expect((await screen.findByText('up to 8 h')).tagName).toBe('B')
+    expect(screen.getByText(/in keys of 15 min/)).toBeTruthy()
+  })
+  it('shows only the key length when there is nothing to refresh', async () => {
+    pending(900, 900)
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    await screen.findByText('15 min')
+    expect(screen.queryByText(/up to/)).toBeNull()
+  })
+  it('shows the product title and notable actions for a product request', async () => {
+    pending(900, 900, {
+      resource: 'ec2', resource_title: 'Amazon EC2',
+      notable: ['GetPasswordData', 'RunInstances'],
+    })
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    await screen.findByText(/Amazon EC2/)
+    expect(screen.getByText('(ec2)')).toBeTruthy()
+    expect(screen.getByText('Includes: GetPasswordData, RunInstances')).toBeTruthy()
+  })
+  it('shows neither title nor notable for a hand-written resource type', async () => {
+    pending(900, 900)
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    await screen.findByText(/OSS/)
+    expect(screen.queryByText(/Includes:/)).toBeNull()
+    expect(screen.queryByText(/Amazon/)).toBeNull()
   })
 })
 
@@ -173,7 +214,7 @@ describe('add an AWS account', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'AWS' }))
     fireEvent.change(screen.getByLabelText(/^Account ID/), { target: { value: '123456789012' } })
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'prod' } })
-    fireEvent.change(screen.getByLabelText(/^Region/), { target: { value: 'eu-west-1' } })
+    fireEvent.change(screen.getByLabelText(/^Default region/), { target: { value: 'eu-west-1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(screen.getAllByText(/arn:aws:iam::123456789012:role\/cloud-safeguard/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/acs:ram::/)).toBeNull()
@@ -186,6 +227,39 @@ describe('add an AWS account', () => {
     expect(sent.type).toBe('aws')
     expect(sent.role_arn).toBe('arn:aws:iam::123456789012:role/cloud-safeguard')
     expect(sent.region).toBe('eu-west-1')
+  })
+
+  it('says the region is a default, not a limit (issue 4)', () => {
+    wrap(<AddAccountPage />)
+    fireEvent.click(screen.getByRole('radio', { name: 'AWS' }))
+    expect(screen.getByText(/does not limit keys to this region/)).toBeTruthy()
+  })
+})
+
+describe('sign-in', () => {
+  const failLogin = () => {
+    routes['POST /auth/login'] = () => ({ status: 401, body: { error: { code: 'unauthorized', message: 'invalid username, password or code' } } })
+  }
+  const signIn = (password: string) => {
+    wrap(<LoginPage onSignedIn={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/^Username/), { target: { value: 'admin' } })
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: password } })
+    fireEvent.change(screen.getByLabelText(/^Code from your authenticator app/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  }
+
+  it('points to account setup when a setup code was typed as the password (issue 5)', async () => {
+    failLogin()
+    signIn('AbCdEfGhIjKlMnOpQrStUvWxYz012345')
+    await screen.findByText('invalid username, password or code')
+    expect(screen.getByText(/looks like a setup code/)).toBeTruthy()
+  })
+
+  it('gives no setup hint for an ordinary wrong password', async () => {
+    failLogin()
+    signIn('correct horse battery')
+    await screen.findByText('invalid username, password or code')
+    expect(screen.queryByText(/looks like a setup code/)).toBeNull()
   })
 })
 
@@ -363,6 +437,23 @@ describe('hands-on findings, 2026-11-23', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     // A supervisor is Administrator everywhere and is not offered a role.
     expect(screen.queryByRole('option', { name: 'Mei' })).toBeNull()
+  })
+
+  it('keeps a connection test warning in view, and shows no note before a test', async () => {
+    routes['GET /me/accounts'] = { items: [], total: 0 }
+    routes['GET /me/long-lived'] = { items: [], total: 0 }
+    routes['GET /supervisor/long-lived'] = { items: [], total: 0 }
+    routes['GET /supervisor/accounts'] = { items: [provider], total: 1 }
+    routes['GET /supervisor/people'] = { items: [person], total: 1 }
+    routes['GET /supervisor/bindings'] = { items: [], total: 0 }
+    routes['POST /supervisor/accounts/prv_1/test'] = { ok: true, message: 'ok', warning: 'the role allows only ECS, DNS and OSS', tested_at: '' }
+    wrap(<AccountsPage person={person} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    await screen.findByRole('button', { name: 'Test connection' })
+    expect(screen.queryByText(/original four/)).toBeNull()
+    expect(screen.queryByText(/allows only ECS/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    expect((await screen.findAllByText(/allows only ECS, DNS and OSS/)).length).toBeGreaterThan(0)
   })
 
   it('does not offer to remove, reset or suspend the last supervisor', async () => {
