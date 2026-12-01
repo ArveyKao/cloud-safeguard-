@@ -50,6 +50,8 @@ var (
 	awsIAMEndpoint = "https://iam.amazonaws.com/"
 	// awsS3Endpoint is the regional S3 endpoint; tests replace it.
 	awsS3Endpoint = func(region string) string { return "https://s3." + region + ".amazonaws.com/" }
+	// awsEC2Endpoint answers the product-access probe (ec2:DescribeRegions).
+	awsEC2Endpoint = func(region string) string { return "https://ec2." + region + ".amazonaws.com/" }
 	// awsHTTPClient performs the provider calls; no retries.
 	awsHTTPClient = &http.Client{Timeout: stsRequestTimeout}
 	// awsNow is the signing clock; tests replace it.
@@ -84,6 +86,13 @@ type awsErrorResponse struct {
 		Code    string `xml:"Code"`
 		Message string `xml:"Message"`
 	} `xml:"Error"`
+	// EC2 answers <Response><Errors><Error>.
+	Errors struct {
+		Error struct {
+			Code    string `xml:"Code"`
+			Message string `xml:"Message"`
+		} `xml:"Error"`
+	} `xml:"Errors"`
 }
 
 // awsSigner is the key that signs one call: the broker key, or a temporary
@@ -228,8 +237,11 @@ func (awsMinter) Test(ctx context.Context, req MintRequest) error {
 	return checkAWSRoleCurrent(ctx, broker, req.Provider)
 }
 
-// awsListProbePolicy lets the probe credential list bucket names only.
-const awsListProbePolicy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:ListAllMyBuckets","Resource":"*"}]}`
+// awsListProbePolicy lets the probe credential list bucket names and the
+// account's regions only.
+const awsListProbePolicy = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:ListAllMyBuckets","ec2:DescribeRegions"],"Resource":"*"}]}`
+
+const awsEC2Version = "2016-11-15"
 
 // checkAWSRoleCurrent warns when the role's own policy lacks an action the
 // access templates rely on. A role made from an older template (before the
@@ -246,10 +258,24 @@ func checkAWSRoleCurrent(ctx context.Context, broker awsSigner, p model.Provider
 	err = getS3(ctx, signer, awsS3Endpoint(region(p)), region(p))
 	switch {
 	case err == nil:
-		return nil
 	case strings.HasPrefix(err.Error(), "AccessDenied"):
 		return &TestWarning{Message: "the connection works, but the role " + p.RoleARN +
 			" is missing s3:ListAllMyBuckets, so agents cannot list buckets: its policy is older than Cloud Safeguard's. " +
+			"Replace the role's permissions policy with the current one (Add account, step 2)"}
+	default:
+		return &TestWarning{Message: unchecked + err.Error()}
+	}
+	// Product access (CONTRACT §17.15) needs a role that allows every
+	// product; a role made for the original resource types allows S3 only.
+	// Listing regions is read-only and free.
+	_, err = callAWS(ctx, signer, awsEC2Endpoint(region(p)), region(p), "ec2",
+		url.Values{"Action": {"DescribeRegions"}, "Version": {awsEC2Version}})
+	switch {
+	case err == nil:
+		return nil
+	case strings.HasPrefix(err.Error(), "UnauthorizedOperation") || strings.HasPrefix(err.Error(), "AccessDenied"):
+		return &TestWarning{Message: "the connection works, but the role " + p.RoleARN +
+			" allows only S3, so agents cannot use other products: its policy is older than Cloud Safeguard's. " +
 			"Replace the role's permissions policy with the current one (Add account, step 2)"}
 	default:
 		return &TestWarning{Message: unchecked + err.Error()}
@@ -321,7 +347,10 @@ func callAWS(ctx context.Context, signer awsSigner, endpoint, signingRegion, ser
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e awsErrorResponse
-		if xml.Unmarshal(raw, &e) == nil && e.Error.Code != "" {
+		if xml.Unmarshal(raw, &e) == nil && e.Error.Code == "" {
+			e.Error = e.Errors.Error
+		}
+		if e.Error.Code != "" {
 			msg := e.Error.Message
 			if msg == "" {
 				msg = "request failed"

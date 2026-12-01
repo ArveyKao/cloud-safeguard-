@@ -133,8 +133,7 @@ func (s *Server) createAccessRequest(ctx context.Context, ag model.Agent, in mod
 
 	template, ok := capcatalog.LookupAccessTemplate(prov.Type, resource, permission)
 	if !ok {
-		return model.Lease{}, errBadRequestAPI("unknown resource " + sanitizeMessage(resource) +
-			"; available: " + strings.Join(capcatalog.AccessResources(prov.Type), ", "))
+		return model.Lease{}, unknownResource(prov.Type, resource)
 	}
 	capability := template.Capability
 	name := strings.TrimSpace(in.ResourceName)
@@ -278,6 +277,10 @@ func (s *Server) accessRequestView(ctx context.Context, lease model.Lease) (mode
 	if name := lease.Params[capcatalog.ResourceNameParam]; name != capcatalog.AllResources {
 		view.ResourceName = name
 	}
+	if p, ok := capcatalog.LookupProduct(template.Capability.ProviderType, template.Resource); ok && capcatalog.IsProductTemplate(template) {
+		view.ResourceTitle = p.Title
+		view.Notable = capcatalog.Notable(p.Provider, p.Service, template.Permission, 10)
+	}
 	if prov, err := s.db.GetProvider(ctx, lease.ProviderID); err == nil {
 		view.CloudAccountID = prov.CloudAccountID
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -360,6 +363,7 @@ func (s *Server) handleAgentListAccounts(w http.ResponseWriter, r *http.Request)
 				CloudAccountID: prov.CloudAccountID, Name: prov.Name, ProviderType: prov.Type,
 				Role: b.Role, HighestPermission: string(highest), AutomaticUpTo: string(automatic),
 				Resources: capcatalog.AccessResources(prov.Type),
+				Products:  capcatalog.ProductCount(prov.Type),
 			})
 		}
 	}
@@ -888,4 +892,50 @@ func (s *Server) refreshAccessRequest(ctx context.Context, ag model.Agent, id st
 		"refresh_until": windowEnd.UTC().Format(time.RFC3339), "refresh_count": updated.RefreshCount,
 	})
 	return updated, nil
+}
+
+// unknownResource explains why no template matches a resource and level.
+func unknownResource(prov model.ProviderType, resource string) error {
+	if p, ok := capcatalog.LookupProduct(prov, resource); ok {
+		levels := make([]string, len(p.Levels))
+		for i, l := range p.Levels {
+			levels[i] = string(l)
+		}
+		return errBadRequestAPI(p.Title + " (" + p.Service + ") can be requested at " + strings.Join(levels, ", ") + " only")
+	}
+	return errBadRequestAPI("unknown resource " + sanitizeMessage(resource) + "; use one of " +
+		strings.Join(capcatalog.AccessResources(prov), ", ") + ", or a product's service code (search the products of " +
+		string(prov) + " with GET /api/v1/agent/products?provider_type=" + string(prov) + "&q=WORDS)")
+}
+
+// maxProductResults bounds one product search.
+const maxProductResults = 50
+
+// handleAgentListProducts implements GET /api/v1/agent/products
+// ?provider_type=aws|aliyun&q=words (CONTRACT §17.15): the products of a
+// cloud an agent can request, beyond the hand-written resource types.
+func (s *Server) handleAgentListProducts(w http.ResponseWriter, r *http.Request) {
+	prov := model.ProviderType(r.URL.Query().Get("provider_type"))
+	if prov != model.ProviderAWS && prov != model.ProviderAliyun {
+		s.writeHandlerError(w, errBadRequestAPI("provider_type must be aws or aliyun"))
+		return
+	}
+	q := r.URL.Query().Get("q")
+	if len(q) > 200 {
+		s.writeHandlerError(w, errBadRequestAPI("q must be at most 200 characters"))
+		return
+	}
+	found := capcatalog.SearchProducts(prov, q)
+	items := make([]model.AgentProduct, 0, min(len(found), maxProductResults))
+	for i, p := range found {
+		if i == maxProductResults {
+			break
+		}
+		levels := make([]string, len(p.Levels))
+		for j, l := range p.Levels {
+			levels[j] = string(l)
+		}
+		items = append(items, model.AgentProduct{Service: p.Service, Title: p.Title, Levels: levels})
+	}
+	writeList(s, w, http.StatusOK, items, len(found))
 }

@@ -485,7 +485,35 @@ The `csg` CLI wraps this: `csg mock request METHOD /v1/PATH [JSON_BODY]` (uses
 
 ---
 
-## 6. Health
+## 6. Product access (CONTRACT §17.15)
+
+Agents may request any AWS or Alibaba Cloud product by its service code (`ec2`, `lambda`,
+`rds`, …), not only the hand-written resource types (`ecs`, `dns`, `oss`, `s3`).
+
+| Method | Path | Auth | Success (`data`) |
+| --- | --- | --- | --- |
+| GET | `/agent/products?provider_type=aws\|aliyun&q=WORDS` | agent | `ListResponse[AgentProduct]` — at most 50 items; `total` is all matches. Empty `q` lists the first 50. Each item: `{service, title, levels:["read","write","full"]}` |
+| GET | `/agent/accounts` | agent | items gain `products` (int): how many products besides `resources` |
+| GET | `/me/requests` | person | items gain `resource_title` (e.g. `"Amazon EC2"`, empty for hand-written types) and `notable` (string[], max 10 action names this level adds that cost money, are high-risk, or may reveal a secret) |
+
+```bash
+# Find a product service code
+curl -s -H "$AUTH_AGENT" \
+  "$CSG_SERVER/api/v1/agent/products?provider_type=aws&q=ec2" | jq .
+
+# Request read access to every EC2 resource in the account
+curl -s -X POST -H "$AUTH_AGENT" -H 'Content-Type: application/json' \
+  -d '{"cloud_account_id":"<id>","resource":"ec2","permission":"read","ttl_seconds":900,"reason":"list instances"}' \
+  "$CSG_SERVER/api/v1/agent/access-requests" | jq .
+```
+
+For a product, omit `resource_name` for all resources, or set it to one ARN of that product
+(`arn:aws:ec2:…` / `acs:rds:…`). CLI: `csg products --type aws|aliyun [WORDS…]`. MCP:
+`search_products`.
+
+---
+
+## 7. Health
 
 ```bash
 curl -s "$CSG_SERVER/healthz" | jq .
@@ -496,9 +524,9 @@ Not wrapped in the `data` envelope; no auth.
 
 ---
 
-## 7. CLI equivalents
+## 8. CLI equivalents
 
-Almost everything here has a CLI wrapper (`csg request`, `csg credential`,
-`csg leases approve`, `csg providers rotate`, `csg audit verify`, …). See
-[QUICKSTART.md](QUICKSTART.md) and CONTRACT §9. For automation, the CLI and API are
-interchangeable; the CLI is a thin client over the same endpoints.
+Almost everything here has a CLI wrapper (`csg products`, `csg access request`,
+`csg credential`, `csg accounts`, …). See [QUICKSTART.md](QUICKSTART.md) and CONTRACT §9.
+For automation, the CLI and API are interchangeable; the CLI is a thin client over the
+same endpoints.

@@ -1453,6 +1453,84 @@ still being created), the credential is deleted and the secret is not shown.
 naming the credential, which the mock cloud accepts while the credential is active, with the
 credential's policy.
 
+### 17.15 Every product of a cloud (decided 2026-11-30)
+
+The owner's decision: agents can ask for any product of AWS and Alibaba Cloud, not only the
+hand-written resource types of §17.4. Service-wide wildcards plus a deny list replace
+action-by-action lists for these products; the deny list and the checks on it are the safety
+boundary.
+
+**Catalogs.** `cmd/catgen` (`make catalog`, needs the network) downloads each cloud's own
+machine-readable permission data (AWS Service Authorization Reference JSON; Alibaba Cloud
+OpenAPI metadata with RAM actions) into `internal/capcatalog/catalogdata/{aws,aliyun}.json.gz`,
+embedded in the binary. The files hold facts only: per action its access label, Alibaba's risk
+and charge labels, and whether it supports resource-level permissions. They are refreshed by
+running the generator and committing the result after review.
+
+**Levels** (`internal/capcatalog/products.go`). Read: list and read actions. Write: read plus
+tagging, Alibaba `update`, and AWS write actions whose leading verb is on a fixed list of verbs
+that change an existing thing (Start, Stop, Modify, Update, Put, Tag...). Full: everything else:
+create, delete, unknown labels and verbs, any action that costs money or that the cloud marks
+high-risk, and reads that may reveal a secret (named on a list, or containing Secret, Password,
+Credential, Token, UserData...). Never, at any level:
+- permission changes (AWS `IsPermissionManagement`; on Alibaba Cloud, which has no such label,
+  changes whose name contains Policy, Acl, Permission, Grant, Authoriz or Share);
+- changes whose name contains AccessKey, Credential, Password, Secret, KeyPair, Token, Login,
+  Role, Iam, Trust or Federation;
+- identity, account, organization, billing and payment services, and STS;
+- changes to the audit trail (CloudTrail, Config, GuardDuty, Security Hub; ActionTrail, Config,
+  Security Center are read-only);
+- the hand-kept list of actions that give a shell or console, run commands or code with an
+  existing role, or deploy templates (`neverlist.go`), e.g. `ssm:SendCommand`,
+  `ecs:ExecuteCommand`, `lambda:UpdateFunctionCode`, `cloudformation:UpdateStack`,
+  Alibaba `ecs:InvokeCommand`, `ecs:ModifyInstanceAttribute`, `oos:StartExecution`.
+A test fails when an entry of the hand-kept lists is not an action of the catalog.
+
+**Products and keys.** A product is a service code of the catalog (`ec2`, `rds`, `vpc`); the
+hand-written types win where they overlap (AWS `s3`; Alibaba `ecs`, `alidns`/`dns`, `oss`), and a
+service named like an identity service of any cloud (AWS `ram`, Resource Access Manager) is
+never offered. The clouds compare action names without regard to case: so does every check
+here, and names that differ only in case share the strictest level. A request names the
+product as `resource` and either omits `resource_name` (all) or gives one ARN of that product
+(`arn:aws:SERVICE:...`, `acs:SERVICE:...`, at most 253 characters, no wildcard). The key has an
+Allow statement on that resource, a second Allow of the product's listing actions (the
+cloud's `list` label only) on `*` (as in §17.4), and a Deny statement. Each group of actions
+sharing a leading verb is written either one by one or as `service:Verb*` with the group's
+actions above the level denied, whichever is shorter; a wildcard never spans two verbs, except
+at full, where `service:*` with every excluded action denied is used when shorter (at full
+everything else is allowed anyway). A listing wildcard is never used where its Deny would
+remove an action the main statement allows. A level is offered when its key, with the
+mandatory deny of §16.3 and a 253-character resource name, fits 2048 characters, and allows
+more than the level below; when only the key without the listing statement fits, the level is
+offered for `*` only. Every render checks the key against the catalog: each Allow entry must
+match at least one action of the product, and every action it matches must be within the level
+or removed by an unconditional Deny on `*` in the same document; otherwise no credential is
+minted. The §16.3 read-verb rule does not apply to product keys (a read action such as
+`dynamodb:Scan` has no read verb); the catalog check replaces it.
+Catalog of 2026-12-01: 445 AWS and 287 Alibaba Cloud products.
+
+**Cloud role.** The role's permissions policy allows `*` and denies `capcatalog.RoleDenyActions`:
+identity, account and billing services, STS credential actions, the never-actions, and
+(`roleOnlyDeny`) switching off the audit trail and opening a resource to other accounts or the
+public (bucket policies and ACLs, key policies and grants, snapshot and image sharing). A
+consequence of the broad role, raised by the security review and put to the owner: the broker key, which can assume the role without a session
+policy, now reaches every product except those denials; before, it reached only the four
+resource types. The broker key is stored encrypted and is never shown again (§17.13). The
+console shows it (`web/src/app/rolePolicy.ts`, held identical by a test); on AWS the
+`cloud-safeguard-boundary` policy of §17.14 is the same document. An account whose role still
+has the older action list keeps working for the hand-written types; the connection test then
+passes with a warning ("allows only S3" / "allows only ECS, DNS and OSS"), found by assuming the
+role with a policy allowing only `ec2:DescribeRegions` (AWS) or `vpc:DescribeRegions` (Alibaba)
+and calling it.
+
+**API.** `GET /api/v1/agent/products?provider_type=aws|aliyun&q=WORDS` (agent auth) lists the
+products whose service code or title contains every word: `{service, title, levels}`, at most
+50, with `total`. `GET /api/v1/agent/accounts` items carry `products` (the count). The owner's
+request view carries `resource_title` and `notable` (up to 10 actions the level adds that cost
+money, are high-risk or may reveal a secret). MCP `search_products`; CLI `csg products`.
+Approval follows §17.5 and §17.11 unchanged: read can be automatic, write and full wait for
+the owner unless their mode says otherwise.
+
 ### 17.8 Implementation status
 
 | Part | Status |

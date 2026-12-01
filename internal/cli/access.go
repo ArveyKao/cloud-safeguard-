@@ -128,8 +128,9 @@ func (a *App) runAccounts(args []string) error {
 	fs := a.newFlagSet("accounts", `Usage: csg accounts [--json]
 
 Lists the cloud accounts this agent may ask for: the role it inherits from its
-owner, the highest permission that role allows, and how far access is issued
-without waiting for the owner.
+owner, the highest permission that role allows, how far access is issued
+without waiting for the owner, and how many products beyond the hand-written
+resource types can be requested (csg products --type …).
 `)
 	cf := a.addClientFlags(fs)
 	jsonOut := fs.Bool("json", false, "print JSON")
@@ -159,10 +160,94 @@ without waiting for the owner.
 	}
 	rows := make([][]string, 0, len(list.Items))
 	for _, acct := range list.Items {
+		products := "-"
+		if acct.Products > 0 {
+			products = fmt.Sprintf("+ %d products: csg products --type %s", acct.Products, acct.ProviderType)
+		}
 		rows = append(rows, []string{acct.CloudAccountID, acct.Name, string(acct.Role), acct.HighestPermission,
-			acct.AutomaticUpTo, strings.Join(acct.Resources, ",")})
+			acct.AutomaticUpTo, strings.Join(acct.Resources, ","), products})
 	}
-	writeTable(a.Stdout, []string{"CLOUD ACCOUNT", "NAME", "ROLE", "UP TO", "AUTOMATIC", "RESOURCES"}, rows)
+	writeTable(a.Stdout, []string{"CLOUD ACCOUNT", "NAME", "ROLE", "UP TO", "AUTOMATIC", "RESOURCES", "PRODUCTS"}, rows)
+	return nil
+}
+
+// runProducts implements `csg products`.
+func (a *App) runProducts(args []string) error {
+	fs := a.newFlagSet("products", `Usage: csg products --type aws|aliyun [WORDS...]
+       csg products --account CLOUD_ACCOUNT_ID [WORDS...]
+
+Lists cloud products an agent can request by service code (for example ec2,
+lambda, rds). WORDS narrow the list: every word must appear in the service
+code or title. At most 50 rows; use more words when the list is truncated.
+--account looks the provider type up from csg accounts.
+`)
+	cf := a.addClientFlags(fs)
+	provType := fs.String("type", "", "aws or aliyun")
+	account := fs.String("account", "", "cloud account ID: look the type up from csg accounts")
+	jsonOut := fs.Bool("json", false, "print JSON")
+	positionals, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	*provType = strings.ToLower(strings.TrimSpace(*provType))
+	*account = strings.TrimSpace(*account)
+	if (*provType == "") == (*account == "") {
+		return usagef("products requires exactly one of --type or --account")
+	}
+	if *provType != "" && *provType != "aws" && *provType != "aliyun" {
+		return usagef("--type must be aws or aliyun")
+	}
+	client, err := a.agentClient(cf)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if *account != "" {
+		var list struct {
+			Items []model.AgentAccount `json:"items"`
+		}
+		if err := client.get(ctx, apiPrefix+"/agent/accounts", &list); err != nil {
+			return err
+		}
+		var match *model.AgentAccount
+		for i := range list.Items {
+			if list.Items[i].CloudAccountID == *account {
+				match = &list.Items[i]
+				break
+			}
+		}
+		if match == nil {
+			return usagef("no cloud account %q among yours (see csg accounts)", *account)
+		}
+		*provType = string(match.ProviderType)
+	}
+	q := strings.Join(positionals, " ")
+	path := apiPrefix + "/agent/products?provider_type=" + url.QueryEscape(*provType)
+	if q != "" {
+		path += "&q=" + url.QueryEscape(q)
+	}
+	var list struct {
+		Items []model.AgentProduct `json:"items"`
+		Total int                  `json:"total"`
+	}
+	if err := client.get(ctx, path, &list); err != nil {
+		return err
+	}
+	if *jsonOut {
+		return a.printJSON(list)
+	}
+	if len(list.Items) == 0 {
+		fmt.Fprintln(a.Stdout, "no products match")
+		return nil
+	}
+	rows := make([][]string, 0, len(list.Items))
+	for _, p := range list.Items {
+		rows = append(rows, []string{p.Service, strings.Join(p.Levels, ","), p.Title})
+	}
+	writeTable(a.Stdout, []string{"SERVICE", "LEVELS", "TITLE"}, rows)
+	if list.Total > len(list.Items) {
+		fmt.Fprintf(a.Stdout, "%d of %d; narrow it with more words\n", len(list.Items), list.Total)
+	}
 	return nil
 }
 
@@ -174,10 +259,10 @@ type accessFlags struct {
 func addAccessFlags(fs *flagSet) accessFlags {
 	return accessFlags{
 		account:    fs.String("account", "", "cloud account ID (required)"),
-		resource:   fs.String("resource", "", "resource type: ecs, dns, oss (Alibaba Cloud) or s3 (AWS) (required)"),
+		resource:   fs.String("resource", "", "resource type (ecs, dns, oss, s3) or a product service code from csg products (required)"),
 		permission: fs.String("permission", "", "read, write or full (required)"),
 		ttl:        fs.String("ttl", "", "validity period, e.g. 15m (required)"),
-		name:       fs.String("name", "", "one resource (instance ID, domain, bucket); default all"),
+		name:       fs.String("name", "", "one resource or ARN; for a product omit for all, or give one ARN of that product"),
 		reason:     fs.String("reason", "", "shown to your owner; required for write and full"),
 		lifetime:   fs.String("max-lifetime", "", "how long the credential may be refreshed, e.g. 24h (default 8h)"),
 	}

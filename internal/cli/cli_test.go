@@ -211,7 +211,7 @@ func TestHelpSucceeds(t *testing.T) {
 	if code := ta.run("help"); code != ExitOK {
 		t.Fatalf("help exit = %d", code)
 	}
-	for _, want := range []string{"init", "serve", "login", "accounts", "access", "credential", "exec", "mcp"} {
+	for _, want := range []string{"init", "serve", "login", "accounts", "products", "access", "credential", "exec", "mcp"} {
 		if !strings.Contains(ta.out(), want) {
 			t.Fatalf("help output missing %q", want)
 		}

@@ -21,13 +21,13 @@ const CLOUDS: Record<Cloud, {
     label: 'Alibaba Cloud', idPattern: /^[0-9]{6,32}$/, idHint: 'Shown at the top right of the Alibaba Cloud console (the numeric UID).',
     region: 'cn-hangzhou', iam: 'RAM', consoleUrl: 'https://ram.console.aliyun.com/roles', consoleName: 'the RAM console',
     arn: roleArn, broker: brokerPolicy, trust: trustPolicy, permissions: rolePermissions,
-    denyNote: 'The Deny block means no agent can ever manage users, roles or keys in this account, even with full access. Cloud Safeguard adds the same deny to every credential it issues.',
+    denyNote: 'The role allows every product except what it denies (identity, billing, shells and code that runs with another role). Every key Cloud Safeguard hands out is narrowed to one product and level. Do not attach AdministratorAccess.',
   },
   aws: {
     label: 'AWS', idPattern: /^[0-9]{12}$/, idHint: 'The 12-digit account ID, shown in the account menu at the top right of the AWS console.',
     region: 'us-east-1', iam: 'IAM', consoleUrl: 'https://console.aws.amazon.com/iam/home#/roles', consoleName: 'the IAM console',
     arn: awsRoleArn, broker: awsBrokerPolicy, trust: awsTrustPolicy, permissions: awsRolePermissions,
-    denyNote: 'The Deny block means no agent can ever use IAM or the organization, or assume another role, even with full access. Cloud Safeguard adds a deny like it to every credential it issues. Do not attach AdministratorAccess or PowerUserAccess instead.',
+    denyNote: 'The role allows every product except what it denies (identity, accounts, billing, STS credential actions, shells and code that runs with another role). Every key Cloud Safeguard hands out is narrowed to one product and level. Do not attach AdministratorAccess or PowerUserAccess.',
   },
 }
 
@@ -112,7 +112,7 @@ export function AddAccountPage() {
             <p className="muted small">Trusted by that user only. This is the role's trust policy.</p>
             <Policy text={c.trust(id)} />
             <h3>3. The role's permissions</h3>
-            <p className="muted small">The outer limit of what any agent can get in this account. Remove what you never want an agent to do; do not add wildcards per service.</p>
+            <p className="muted small">The outer limit of what any agent can get in this account: allow everything, then deny the list below. Each key is narrowed further to one product and level.</p>
             <Policy text={c.permissions()} />
             <p className="note note-ok">{c.denyNote}</p>
             <a href={c.consoleUrl} target="_blank" rel="noreferrer noopener">Open {c.consoleName} in a new tab ↗</a>

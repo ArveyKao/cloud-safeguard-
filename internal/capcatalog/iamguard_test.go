@@ -501,7 +501,9 @@ func TestAWSIdentityServicesAreRefused(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), AWSDenyStatement) || strings.Contains(string(raw), `"ram:*"`) {
 		t.Fatalf("rendered %s %v", raw, err)
 	}
-	if _, ok := LookupAccessTemplate(model.ProviderAWS, "ecs", PermissionRead); ok {
+	// AWS has its own "ecs" (Elastic Container Service): a product, never
+	// the Alibaba Cloud resource type.
+	if tpl, ok := LookupAccessTemplate(model.ProviderAWS, "ecs", PermissionRead); ok && !IsProductTemplate(tpl) {
 		t.Fatal("an Alibaba resource type on AWS")
 	}
 }

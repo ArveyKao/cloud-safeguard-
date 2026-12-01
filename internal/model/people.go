@@ -262,7 +262,14 @@ type AccessRequest struct {
 	CloudAccountID   string `json:"cloud_account_id"`
 	CloudAccountName string `json:"cloud_account_name"`
 	Resource         string `json:"resource"`
-	Permission       string `json:"permission"`
+	// ResourceTitle names a product requested by its service code (CONTRACT
+	// §17.15), e.g. "Amazon EC2"; empty for the hand-written resource types.
+	ResourceTitle string `json:"resource_title,omitempty"`
+	// Notable lists up to 10 actions this level adds that an approver should
+	// know about: they cost money, the cloud marks them high-risk, or they
+	// may reveal a secret. Product requests only.
+	Notable    []string `json:"notable,omitempty"`
+	Permission string   `json:"permission"`
 	// ResourceName is empty when the request covers all resources.
 	ResourceName        string         `json:"resource_name,omitempty"`
 	TTLSeconds          int            `json:"ttl_seconds"`
@@ -300,6 +307,17 @@ type AgentAccount struct {
 	// this account.
 	AutomaticUpTo string   `json:"automatic_up_to"`
 	Resources     []string `json:"resources"`
+	// Products is how many products of the cloud can be requested besides
+	// Resources; GET /api/v1/agent/products searches them.
+	Products int `json:"products"`
+}
+
+// AgentProduct is one product of a cloud an agent can request (CONTRACT
+// §17.15): its service code goes in an access request's resource field.
+type AgentProduct struct {
+	Service string   `json:"service"`
+	Title   string   `json:"title"`
+	Levels  []string `json:"levels"`
 }
 
 // DenyRequestInput is the owner's request body for denying a request.

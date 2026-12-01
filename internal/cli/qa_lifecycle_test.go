@@ -79,7 +79,7 @@ func TestQAMCPToolsIncludeRefreshAndSecretFree(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"list_accounts", "request_access", "check_status",
+		"list_accounts", "search_products", "request_access", "check_status",
 		"get_credential", "refresh_credential", "revoke",
 		"request_long_lived_credential",
 	} {

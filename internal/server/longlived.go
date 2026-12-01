@@ -80,8 +80,7 @@ func (s *Server) parseLongLived(ctx context.Context, ownerID string, in model.Lo
 	}
 	template, ok := capcatalog.LookupAccessTemplate(prov.Type, resource, permission)
 	if !ok {
-		return longLivedTarget{}, errBadRequestAPI("unknown resource " + sanitizeMessage(resource) +
-			"; available: " + strings.Join(capcatalog.AccessResources(prov.Type), ", "))
+		return longLivedTarget{}, unknownResource(prov.Type, resource)
 	}
 	name := strings.TrimSpace(in.ResourceName)
 	if name == "" {

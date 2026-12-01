@@ -54,12 +54,17 @@ export function InboxPage({ person, onChange }: { person: Person; onChange: () =
             {r.reason && <p className="reason">“{r.reason}”</p>}
             <dl className="facts">
               <div><dt>Cloud account</dt><dd>{r.cloud_account_name} <span className="mono muted">{r.cloud_account_id}</span></dd></div>
-              <div><dt>Resource</dt><dd>{r.resource.toUpperCase()} · {r.resource_name ? <span className="mono">{r.resource_name}</span> : 'all'}</dd></div>
+              <div><dt>Resource</dt><dd>{r.resource_title
+                ? <>{r.resource_title} <span className="mono muted">({r.resource})</span></>
+                : r.resource.toUpperCase()} · {r.resource_name ? <span className="mono">{r.resource_name}</span> : 'all'}</dd></div>
               {/* The whole window is what is approved; the key length comes second (issue 9). */}
               <div><dt>For</dt><dd>{r.max_lifetime_seconds > r.ttl_seconds
                 ? <><b>up to {duration(r.max_lifetime_seconds)}</b><span className="muted"> · in keys of {duration(r.ttl_seconds)}, renewed by the agent</span></>
                 : duration(r.ttl_seconds)}</dd></div>
             </dl>
+            {r.notable && r.notable.length > 0 && (
+              <p className="note note-warn">Includes: {r.notable.join(', ')}</p>
+            )}
             <div className="row-actions">
               <Button onClick={() => setDenying(r)}>Deny</Button>
               <Button kind="primary" busy={action.busy} onClick={() => approve(r)}>Approve</Button>

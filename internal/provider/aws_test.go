@@ -40,6 +40,7 @@ type fakeAWS struct {
 	iamAllows string // the one IAM action the role allows, if any
 	iamBroken bool   // IAM answers with a server error
 	s3Denied  bool   // the role lacks s3:ListAllMyBuckets
+	ec2Denied bool   // the role allows S3 only (made before product access)
 }
 
 func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
@@ -85,6 +86,18 @@ func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
 			fmt.Fprintf(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIATEMP%d</AccessKeyId>`+
 				`<SecretAccessKey>temp-secret</SecretAccessKey><SessionToken>temp-token</SessionToken><Expiration>%s</Expiration>`+
 				`</Credentials></AssumeRoleResult></AssumeRoleResponse>`, len(f.forms), exp)
+		case "DescribeRegions":
+			if r.Header.Get("X-Amz-Security-Token") != "temp-token" || !strings.Contains(auth, "/ec2/aws4_request") {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `<Response><Errors><Error><Code>AuthFailure</Code></Error></Errors></Response>`)
+				return
+			}
+			if f.ec2Denied {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>You are not authorized to perform this operation.</Message></Error></Errors></Response>`)
+				return
+			}
+			fmt.Fprint(w, `<DescribeRegionsResponse><regionInfo/></DescribeRegionsResponse>`)
 		case "GetAccountSummary", "ListUsers", "ListRoles", "ListPolicies":
 			if r.Header.Get("X-Amz-Security-Token") != "temp-token" {
 				w.WriteHeader(http.StatusForbidden)
@@ -106,11 +119,12 @@ func (f *fakeAWS) serve(t *testing.T) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	oldSTS, oldIAM, oldS3 := awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint
+	oldSTS, oldIAM, oldS3, oldEC2 := awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint, awsEC2Endpoint
 	awsSTSEndpoint = func(string) string { return srv.URL + "/" }
 	awsIAMEndpoint = srv.URL + "/"
 	awsS3Endpoint = func(string) string { return srv.URL + "/" }
-	t.Cleanup(func() { awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint = oldSTS, oldIAM, oldS3 })
+	awsEC2Endpoint = func(string) string { return srv.URL + "/" }
+	t.Cleanup(func() { awsSTSEndpoint, awsIAMEndpoint, awsS3Endpoint, awsEC2Endpoint = oldSTS, oldIAM, oldS3, oldEC2 })
 	return srv
 }
 
@@ -191,14 +205,15 @@ func TestAWSConnectionTest(t *testing.T) {
 		actions = append(actions, form.Get("Action"))
 	}
 	// The last two are the policy check: a list-only probe, then ListBuckets.
-	if strings.Join(actions, ",") != "GetCallerIdentity,AssumeRole,AssumeRole,GetAccountSummary,ListUsers,ListRoles,ListPolicies,AssumeRole," {
+	if strings.Join(actions, ",") != "GetCallerIdentity,AssumeRole,AssumeRole,GetAccountSummary,ListUsers,ListRoles,ListPolicies,AssumeRole,,DescribeRegions" {
 		t.Fatalf("calls %v", actions)
 	}
 	if !strings.Contains(f.forms[1].Get("Policy"), "sts:GetCallerIdentity") || !strings.Contains(f.forms[2].Get("Policy"), "iam:ListUsers") ||
 		strings.Contains(f.forms[2].Get("Policy"), "iam:*") {
 		t.Fatal("probe policies are not the narrow ones")
 	}
-	if p := f.forms[7].Get("Policy"); !strings.Contains(p, "s3:ListAllMyBuckets") || strings.Contains(p, "s3:*") || strings.Contains(p, "s3:Get") {
+	if p := f.forms[7].Get("Policy"); !strings.Contains(p, "s3:ListAllMyBuckets") || !strings.Contains(p, "ec2:DescribeRegions") ||
+		strings.Contains(p, ":*") || strings.Contains(p, "s3:Get") {
 		t.Fatalf("list probe policy %s", p)
 	}
 	// A role made from an older template, without s3:ListAllMyBuckets:
@@ -210,6 +225,14 @@ func TestAWSConnectionTest(t *testing.T) {
 		t.Fatalf("old role policy: %v", err)
 	}
 	f.s3Denied = false
+	// A role made for the original resource types only: passed, with a
+	// warning that other products need the current policy.
+	f.ec2Denied = true
+	if err := (awsMinter{}).Test(context.Background(), awsRequest()); !errors.As(err, &warning) ||
+		!strings.Contains(warning.Message, "allows only S3") || !strings.Contains(warning.Message, "Add account") {
+		t.Fatalf("S3-only role: %v", err)
+	}
+	f.ec2Denied = false
 	// A role that allows any of the IAM reads: passed, with a warning that
 	// names it.
 	for _, action := range []string{"GetAccountSummary", "ListRoles"} {

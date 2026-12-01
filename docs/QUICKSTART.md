@@ -326,37 +326,18 @@ permissions of its own.
 }
 ```
 
-2. Attach a permission policy to the role. It is the outer limit: each credential's own
-   policy can only narrow it. This is everything the built-in templates can ask for:
+2. Attach a permission policy to the role. It is the outer limit: allow everything, then
+   deny a fixed list (identity, billing, shells, and code that runs with another role). Each
+   credential Cloud Safeguard issues is then narrowed to one product and level. Copy the
+   current policy from the console (**Cloud accounts → + Add cloud account → step 2**); do
+   not paste an older action allow-list. Do not attach `AdministratorAccess`. If the broker's
+   AccessKey ever leaks, this policy (plus the deny list) is what the thief could reach. The
+   role's maximum session duration must be at least 3600 s if you keep the default one-hour
+   limit.
 
-```json
-{
-  "Version": "1",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "ecs:Describe*", "ecs:StartInstance", "ecs:StopInstance", "ecs:RebootInstance",
-        "ecs:RunInstances", "ecs:CreateInstance", "ecs:DeleteInstance",
-        "alidns:Describe*", "alidns:AddDomainRecord", "alidns:UpdateDomainRecord",
-        "alidns:DeleteDomainRecord", "alidns:SetDomainRecordStatus", "alidns:AddDomain", "alidns:DeleteDomain",
-        "oss:Get*", "oss:List*", "oss:PutObject", "oss:DeleteObject", "oss:AbortMultipartUpload",
-        "oss:PutBucket", "oss:DeleteBucket",
-        "sts:GetCallerIdentity"
-      ],
-      "Resource": "*"
-    },
-    { "Effect": "Deny", "Action": ["ram:*", "sts:AssumeRole"], "Resource": "*" }
-  ]
-}
-```
-
-Leave out what you never want an agent to do; a request for it then fails in the cloud. Do
-not attach `AdministratorAccess` and do not use a wildcard per service: `ecs:*` would include
-`ecs:ModifyInstanceAttribute`, which can set an instance's login password. If the broker's
-AccessKey ever leaks, this policy is what the thief could reach, so keep it narrow. The
-role's maximum session duration must be at least 3600 s if you keep the default one-hour
-limit.
+**Upgrading an existing account:** replace the role's permissions policy with the current
+one from Add account, step 2. On AWS, also replace the `cloud-safeguard-boundary` managed
+policy with that same document so long-lived keys and product access stay in step.
 
 ## 2.3 Start a real instance
 
@@ -468,31 +449,15 @@ these with your 12-digit account ID filled in.
 }
 ```
 
-3. The role's permissions, the outer limit of every credential. This is everything the
-   built-in templates can ask for (S3 today):
+3. The role's permissions, the outer limit of every credential: allow `*`, then deny the
+   fixed list (identity, accounts, billing, STS credential actions, shells and code that
+   runs with another role). Copy it from the console (**Cloud accounts → + Add cloud
+   account → step 2**, AWS). Do not attach `AdministratorAccess` or `PowerUserAccess`. The
+   connection test warns when the role can use IAM.
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject", "s3:GetObjectVersion", "s3:GetBucketLocation", "s3:ListBucket", "s3:ListBucketVersions",
-        "s3:ListBucketMultipartUploads", "s3:ListMultipartUploadParts",
-        "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload",
-        "s3:CreateBucket", "s3:DeleteBucket", "s3:ListAllMyBuckets",
-        "sts:GetCallerIdentity"
-      ],
-      "Resource": "*"
-    },
-    { "Effect": "Deny", "Action": ["iam:*", "organizations:*", "sts:AssumeRole"], "Resource": "*" }
-  ]
-}
-```
-
-Do not attach `AdministratorAccess` or `PowerUserAccess`: the broker's access key could then
-reach everything they allow. The connection test warns when the role can use IAM.
+**Upgrading an existing AWS account:** replace the role's permissions policy and the
+`cloud-safeguard-boundary` managed policy with the current document from that step, so
+agents can use products beyond S3.
 
 Each request is one `AssumeRole` call to the region's STS endpoint with a session policy
 for that request (for example read on the bucket `claudecode` only), and every session
@@ -515,7 +480,8 @@ turns it on per account, and only supervisors and people they allow can use it.
 
 1. **Turn it on (supervisor, console):** Cloud accounts → the account → *Long-lived keys* →
    *Turn on…*. On AWS, first create the customer managed policy `cloud-safeguard-boundary`
-   with the content the dialog shows (the role permissions of 2.9): every user made here is
+   with the content the dialog shows (the same allow-everything-except-deny-list role
+   permissions as Add account, step 2): every user made here is
    bounded by it. Then create a separate IAM/RAM user, not under path `/csg/` and not named
    `csg-…` (such a key is refused), with only the policy the dialog shows, and paste its key.
    The broker key is never used for this.

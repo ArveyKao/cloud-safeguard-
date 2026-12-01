@@ -160,6 +160,8 @@ func (a *App) Run(args []string) int {
 		err = a.runRevoke(rest)
 	case "accounts":
 		err = a.runAccounts(rest)
+	case "products":
+		err = a.runProducts(rest)
 	case "access":
 		err = a.runAccess(rest)
 	case "mcp":
@@ -220,6 +222,7 @@ Agent:
   login      Sign this agent in: a person approves a short code in the console
   whoami     Show the signed-in agent
   accounts   Cloud accounts you may ask for, with your owner's role
+  products   Search products by service code (for request --resource)
   access     request | status: ask for read, write or full access
   exec       Ask for access and run a command with the credential env
   credential Fetch the credential of an approved request

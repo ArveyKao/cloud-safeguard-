@@ -551,3 +551,80 @@ func TestMockRequestPathAndMethodValidation(t *testing.T) {
 		t.Fatalf("missing path exit = %d, want %d", code, ExitUsage)
 	}
 }
+
+func TestProductsListsAndTruncates(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireAuth(t, r, agentTokenA)
+		gotPath = r.URL.Path + "?" + r.URL.RawQuery
+		switch {
+		case r.URL.Path == "/api/v1/agent/accounts":
+			writeEnvelope(w, http.StatusOK, model.ListResponse[model.AgentAccount]{
+				Items: []model.AgentAccount{{
+					CloudAccountID: "123456789012", Name: "prod", ProviderType: model.ProviderAWS,
+					Role: model.RoleMember, HighestPermission: "full", AutomaticUpTo: "read",
+					Resources: []string{"s3"}, Products: 402,
+				}},
+				Total: 1,
+			})
+		case r.URL.Path == "/api/v1/agent/products":
+			writeEnvelope(w, http.StatusOK, model.ListResponse[model.AgentProduct]{
+				Items: []model.AgentProduct{
+					{Service: "ec2", Title: "Amazon EC2", Levels: []string{"read", "write", "full"}},
+					{Service: "lambda", Title: "AWS Lambda", Levels: []string{"read", "write", "full"}},
+				},
+				Total: 60,
+			})
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			writeErrorEnvelope(w, http.StatusNotFound, "not_found", "unexpected")
+		}
+	}))
+	defer srv.Close()
+
+	ta := newTestApp(t)
+	ta.useServer(srv.URL, agentTokenA)
+	if code := ta.run("products", "--type", "aws", "compute"); code != ExitOK {
+		t.Fatalf("products --type exit = %d: %s", code, ta.errOut())
+	}
+	if !strings.Contains(gotPath, "provider_type=aws") || !strings.Contains(gotPath, "q=compute") {
+		t.Fatalf("products path = %q", gotPath)
+	}
+	out := ta.out()
+	for _, want := range []string{"SERVICE", "LEVELS", "TITLE", "ec2", "Amazon EC2", "2 of 60; narrow it with more words"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("products output missing %q in %q", want, out)
+		}
+	}
+
+	ta.stdout.Reset()
+	if code := ta.run("products", "--account", "123456789012", "ec2"); code != ExitOK {
+		t.Fatalf("products --account exit = %d: %s", code, ta.errOut())
+	}
+	if !strings.Contains(gotPath, "provider_type=aws") || !strings.Contains(gotPath, "q=ec2") {
+		t.Fatalf("products --account path = %q", gotPath)
+	}
+
+	ta.stdout.Reset()
+	if code := ta.run("accounts"); code != ExitOK {
+		t.Fatalf("accounts exit = %d: %s", code, ta.errOut())
+	}
+	if !strings.Contains(ta.out(), "+ 402 products: csg products --type aws") {
+		t.Fatalf("accounts missing products hint: %q", ta.out())
+	}
+}
+
+func TestAccessRequestAcceptsProductServiceCode(t *testing.T) {
+	ls := &leaseServer{createLease: testLease(model.LeaseActive)}
+	srv := httptest.NewServer(ls.handler(t, agentTokenA))
+	defer srv.Close()
+	ta := newTestApp(t)
+	ta.useServer(srv.URL, agentTokenA)
+	if code := ta.run("access", "request", "--account", "123456789012", "--resource", "ec2",
+		"--permission", "read", "--ttl", "15m", "--json"); code != ExitOK {
+		t.Fatalf("access request product exit = %d: %s", code, ta.errOut())
+	}
+	if ls.createInput.Resource != "ec2" || ls.createInput.CloudAccountID != "123456789012" {
+		t.Fatalf("create input = %+v", ls.createInput)
+	}
+}

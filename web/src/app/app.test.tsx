@@ -75,10 +75,11 @@ describe('server text is shown as text', () => {
 })
 
 describe('approval card', () => {
-  const pending = (ttl: number, lifetime: number) => {
+  const pending = (ttl: number, lifetime: number, extra: Record<string, unknown> = {}) => {
     routes['GET /me/requests'] = {
       items: [{ id: 'lea_1', agent_name: 'a', cloud_account_id: '1', cloud_account_name: 'acct', resource: 'oss',
-        permission: 'write', ttl_seconds: ttl, max_lifetime_seconds: lifetime, reason: 'r', status: 'pending', created_at: new Date().toISOString() }],
+        permission: 'write', ttl_seconds: ttl, max_lifetime_seconds: lifetime, reason: 'r', status: 'pending',
+        created_at: new Date().toISOString(), ...extra }],
       total: 1,
     }
   }
@@ -93,6 +94,23 @@ describe('approval card', () => {
     wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
     await screen.findByText('15 min')
     expect(screen.queryByText(/up to/)).toBeNull()
+  })
+  it('shows the product title and notable actions for a product request', async () => {
+    pending(900, 900, {
+      resource: 'ec2', resource_title: 'Amazon EC2',
+      notable: ['GetPasswordData', 'RunInstances'],
+    })
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    await screen.findByText(/Amazon EC2/)
+    expect(screen.getByText('(ec2)')).toBeTruthy()
+    expect(screen.getByText('Includes: GetPasswordData, RunInstances')).toBeTruthy()
+  })
+  it('shows neither title nor notable for a hand-written resource type', async () => {
+    pending(900, 900)
+    wrap(<InboxPage person={{ ...person, supervisor: false }} onChange={() => {}} />)
+    await screen.findByText(/OSS/)
+    expect(screen.queryByText(/Includes:/)).toBeNull()
+    expect(screen.queryByText(/Amazon/)).toBeNull()
   })
 })
 

@@ -244,6 +244,7 @@ function AccountCard({ account, people, open, onToggle, onChange }: {
             Key {account.access_key_id_masked || '—'} · role <span className="mono">{account.role_arn || '—'}</span> ·
             last test {account.last_tested_at ? `${account.last_test_ok ? 'passed' : 'failed'} ${ago(account.last_tested_at)}` : 'never'}
           </p>
+          <p className="muted small">To use products beyond the original four resource types, replace this role&apos;s permissions policy with the current one from Add account, step 2{account.type === 'aws' ? ' (and the cloud-safeguard-boundary managed policy)' : ''}.</p>
           <div className="row-actions left">
             <Button busy={action.busy} onClick={() => action.run(async () => {
               const result = await api.testAccount(account.id)
